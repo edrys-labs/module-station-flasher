@@ -2,6 +2,8 @@ import { FitAddon } from './xterm/xterm-addon-fit.js'
 import { Stk500, SignatureError, VerifyError, toHex } from './lib/stk500.js'
 import { parseIntelHex } from './lib/intel-hex.js'
 import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
+// timers that keep their pace while the station tab is in the background
+import { after, sleep } from './lib/timers.js'
 
 // ---------------------------------------------------------------------
 // Contract
@@ -183,14 +185,15 @@ function runCommand() {
 // ---------------------------------------------------------------------
 // Status (written by the station, shown by everyone)
 
-function who(user) {
-  if (user === Edrys.username) return 'you'
+// for text the station sends to the whole room
+function nameOf(user) {
   const u = Edrys.liveClass.users[user]
   return u?.username || u?.displayName || 'someone'
 }
 
+// for this viewer's own screen
 function whose(user) {
-  return user === Edrys.username ? 'your' : `${who(user)}'s`
+  return user === Edrys.username ? 'your' : `${nameOf(user)}'s`
 }
 
 function renderStatus() {
@@ -255,16 +258,16 @@ function boardStatus() {
 // per byte
 const decoder = new TextDecoder()
 let pending = ''
-let flushTimer = null
+let cancelFlush = null
 
 function onMonitorData(bytes) {
   pending += decoder.decode(bytes, { stream: true })
-  if (!flushTimer) flushTimer = setTimeout(flushOutput, OUTPUT_FLUSH_MS)
+  if (!cancelFlush) cancelFlush = after(OUTPUT_FLUSH_MS, flushOutput)
 }
 
 function flushOutput() {
-  clearTimeout(flushTimer)
-  flushTimer = null
+  cancelFlush?.()
+  cancelFlush = null
   if (pending) say(pending)
   pending = ''
 }
@@ -420,7 +423,7 @@ async function compile(board, { files, main }, onPosition) {
   const deadline = Date.now() + COMPILE_TIMEOUT_MS
   let failures = 0
   while (true) {
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+    await sleep(POLL_MS)
     if (Date.now() > deadline) throw new Error('no answer from the compile server after 5 minutes')
     let r
     try {
@@ -496,7 +499,7 @@ function explainFlashError(error, board) {
 }
 
 async function runJob({ user, code }) {
-  const name = who(user)
+  const name = nameOf(user)
   const { board, error: configError } = configuredBoard()
   if (configError) {
     say(`\n${RED}[${configError}]${RESET}\n`)

@@ -71,7 +71,8 @@ between stations behind one school address.
 
 1. Open the station link in Chrome or Edge, plug in the board, click **Connect board** and pick its port. Do this
    once: after a reload or replug the station reconnects by itself.
-2. Leave the window open. Students enter the station's room and upload code.
+2. Leave the window open; the tab may stay in the background or behind other windows. Students enter the
+   station's room and upload code.
 
 Use one Station Flasher per station room: two entries would both take every upload. Only one program can use the
 board's port at a time: close the Arduino IDE's serial monitor and other tabs that
