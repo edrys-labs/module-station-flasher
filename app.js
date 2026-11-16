@@ -247,10 +247,58 @@ function say(text, user) {
   else Edrys.sendMessage(OUTPUT, text)
 }
 
+// Boards the flasher can't flash, by USB id; their serial monitor still
+// works. Unknown ids (clones with CH340 or FTDI chips) are tried anyway.
+const UNSUPPORTED_USB = {
+  '2341:0070': 'Arduino Nano ESP32',
+  '2341:0010': 'Arduino Mega 2560',
+  '2341:0042': 'Arduino Mega 2560',
+  '2341:0036': 'Arduino Leonardo',
+  '2341:8036': 'Arduino Leonardo',
+  '2341:0037': 'Arduino Micro',
+  '2341:8037': 'Arduino Micro',
+  '2341:0058': 'Arduino Nano Every',
+  '2341:0069': 'Arduino Uno R4 Minima',
+  '2341:1002': 'Arduino Uno R4 WiFi',
+}
+const UNSUPPORTED_VENDORS = {
+  0x2e8a: 'Raspberry Pi board (RP2040)',
+  0x303a: 'Espressif board (ESP32)',
+}
+
+// The connected board, if its USB id says the flasher can't flash it
+function unsupportedBoard() {
+  if (!port) return null
+  let info = {}
+  try {
+    info = port.getInfo?.() || {}
+  } catch {}
+  const hex = (n) => (typeof n === 'number' ? n.toString(16).padStart(4, '0') : '')
+  return UNSUPPORTED_USB[`${hex(info.usbVendorId)}:${hex(info.usbProductId)}`] || UNSUPPORTED_VENDORS[info.usbVendorId] || null
+}
+
+function unsupportedText(detected) {
+  return (
+    `the board at the station (${detected}) can't be flashed by this module, only ` +
+    `${Object.values(BOARDS)
+      .map((b) => b.name)
+      .join(', ')}`
+  )
+}
+
 function boardStatus() {
   const { board } = configuredBoard()
+  const detected = unsupportedBoard()
   return port
-    ? { phase: 'ready', board: board?.name, baud: monitorBaud(), user: null, percent: null, position: null, message: null }
+    ? {
+        phase: 'ready',
+        board: detected ? `${detected} (can't be flashed)` : board?.name,
+        baud: monitorBaud(),
+        user: null,
+        percent: null,
+        position: null,
+        message: null,
+      }
     : { phase: 'off', board: null, user: null, percent: null, position: null, message: null }
 }
 
@@ -310,7 +358,12 @@ async function connectPort(selected) {
   })
   setButtons()
   publish(boardStatus())
-  say(`\n${DIM}[board connected: ${configuredBoard().board?.name || 'unknown board'}, serial monitor at ${monitorBaud()} baud]${RESET}\n`)
+  const detected = unsupportedBoard()
+  if (detected) {
+    say(`\n${RED}[${unsupportedText(detected)}. Uploads won't work; the serial monitor does (${monitorBaud()} baud).]${RESET}\n`)
+  } else {
+    say(`\n${DIM}[board connected: ${configuredBoard().board?.name || 'unknown board'}, serial monitor at ${monitorBaud()} baud]${RESET}\n`)
+  }
 }
 
 async function disconnectPort() {
@@ -508,6 +561,11 @@ async function runJob({ user, code }) {
   }
   if (!port) {
     say(`\n${RED}[no board connected at the station, ${name}'s code was not uploaded]${RESET}\n`)
+    return
+  }
+  const detected = unsupportedBoard()
+  if (detected) {
+    say(`\n${RED}[${unsupportedText(detected)}. ${name}'s code was not uploaded.]${RESET}\n`)
     return
   }
 

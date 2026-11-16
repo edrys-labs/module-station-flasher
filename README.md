@@ -9,7 +9,10 @@ and can type to the board.
 
 The station needs only Chrome or Edge and a board on USB. It doesn't need Docker or the Arduino IDE.
 
-Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones).
+Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones). Boards the
+module recognises by their USB id but can't flash (Nano ESP32, as on the Arduino Alvik; Mega; Leonardo; Micro;
+Nano Every; Uno R4; RP2040 and ESP32 boards) are named at the station and in the room; their serial monitor still
+works.
 
 The module follows the classroom's light or dark theme; the terminal stays dark.
 
