@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Station Flasher</title>
+    <meta
+      name="description"
+      content="Students upload Arduino code to the board at the station: the station compiles it on a compile server, flashes it over Web Serial and shows the board's serial output to everyone in the station room. No Docker needed at the station."
+    />
+    <meta name="show-in" content="station" />
+    <meta name="icon" content="mdi-chip" />
+    <meta
+      name="module-config"
+      content="{
+        'stationConfig': {
+          'board': {
+            'type': 'select',
+            'options': ['Arduino Uno', 'Arduino Nano', 'Arduino Nano (old bootloader)'],
+            'default': 'Arduino Uno',
+            'hint': 'The board at the stations. Older Nanos and most clones need (old bootloader).'
+          },
+          'baud': {
+            'type': 'number',
+            'default': 9600,
+            'hint': 'Baud rate of the serial monitor, as in Serial.begin() in the code of the students'
+          },
+          'runCommand': {
+            'type': 'string',
+            'default': 'execute',
+            'hint': 'Message subject that uploads code; the same as runCommand of the editor module'
+          },
+          'server': {
+            'type': 'string',
+            'hint': 'Address of the compile server (empty: http://localhost:8080). A station can override it in its Settings.'
+          },
+          'token': {
+            'type': 'string',
+            'hint': 'Only if the compile server requires a token. Every participant of the class can read it.'
+          }
+        }
+      }"
+    />
+
+    <script src="https://edrys-labs.github.io/module/edrys.js"></script>
+    <link rel="stylesheet" href="https://edrys-labs.github.io/module/vendor/water.min.css" />
+    <link rel="stylesheet" href="https://edrys-labs.github.io/module/vendor/open-iconic/css/open-iconic.min.css" />
+    <script src="./xterm/xterm.min.js"></script>
+    <link rel="stylesheet" href="./xterm/xterm.min.css" />
+    <!-- the classroom's light or dark theme, fonts, toolbar/pill; after water.css -->
+    <link rel="stylesheet" href="https://edrys-labs.github.io/module/edrys-module.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+
+  <body>
+    <header class="edrys-toolbar">
+      <!-- what the station is doing, from the room state; visible to everyone -->
+      <span id="badge" class="edrys-pill" role="status">Loading&hellip;</span>
+      <span id="queue" class="queue" aria-live="polite"></span>
+      <span class="edrys-spacer"></span>
+
+      <span id="station-controls" class="controls" hidden>
+        <button id="settings-btn" aria-expanded="false" aria-controls="settings" title="Settings">
+          <span class="oi" data-glyph="cog" aria-hidden="true"></span> Settings
+        </button>
+        <button id="connect-btn" class="primary">
+          <span class="oi" data-glyph="link-intact" aria-hidden="true"></span> Connect board
+        </button>
+        <button id="disconnect-btn" hidden>
+          <span class="oi" data-glyph="link-broken" aria-hidden="true"></span> Disconnect
+        </button>
+      </span>
+    </header>
+
+    <!-- station only -->
+    <form id="settings" class="settings" hidden>
+      <p id="board-info" class="muted"></p>
+      <label for="server">Compile server</label>
+      <input id="server" type="url" autocomplete="off" spellcheck="false" />
+      <p class="muted">For this station only; leave empty for the class setting.</p>
+    </form>
+
+    <div id="terminal" class="edrys-terminal"></div>
+  </body>
+</html>

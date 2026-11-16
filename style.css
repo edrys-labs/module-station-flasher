@@ -1,0 +1,70 @@
+/* author `display` rules would otherwise override the hidden attribute */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.edrys-toolbar {
+  flex-wrap: wrap;
+}
+
+.queue {
+  color: var(--edrys-muted);
+  white-space: nowrap;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.controls button {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.settings {
+  margin: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--edrys-line);
+}
+.settings label {
+  display: block;
+  margin: 8px 0 4px;
+}
+.settings input {
+  width: 100%;
+  max-width: 32rem;
+  margin: 0;
+  font-family: var(--edrys-mono);
+}
+.settings details {
+  margin-top: 8px;
+}
+.settings p {
+  margin: 4px 0;
+}
+.muted {
+  color: var(--edrys-muted);
+}
+
+/* fills the rest of the iframe; xterm draws the same background (app.js) */
+#terminal {
+  flex: 1;
+  min-height: 0;
+  margin: 10px 12px 12px;
+  padding: 8px 0 8px 10px;
+}
