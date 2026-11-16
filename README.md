@@ -5,6 +5,8 @@ board at the station. The station sends the code to a compile server, gets a hex
 over Web Serial. Everyone in the station room sees the progress, compile errors and the board's serial output,
 and can type to the board.
 
+![A student's view: a compile error, then an upload to the Uno and the program's output](screenshot.png)
+
 The station needs only Chrome or Edge and a board on USB. It doesn't need Docker or the Arduino IDE.
 
 Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones).
