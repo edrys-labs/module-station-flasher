@@ -60,6 +60,9 @@ body {
 .muted {
   color: var(--edrys-muted);
 }
+.muted.error {
+  color: var(--edrys-error);
+}
 
 /* fills the rest of the iframe; xterm draws the same background (app.js) */
 #terminal {

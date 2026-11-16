@@ -1148,6 +1148,8 @@ async function startStation() {
     // early, so a blocked CDN shows before the first upload
     loadEsptool().catch((e) => term.writeln(`\r\n${RED}[${e.message}: ESP32 uploads won't work]${RESET}`))
   }
+  // early, so a server problem shows before the first upload
+  checkServer()
   document.getElementById('allow-rom-btn').addEventListener('click', allowRomPort)
 
   document.getElementById('connect-btn').addEventListener('click', async () => {
@@ -1191,7 +1193,41 @@ function setupSettings() {
     const value = server.value.trim()
     // the class's own address is no override: later changes of it apply again
     Edrys.setItem('server', value && value.replace(/\/+$/, '') !== classServer().replace(/\/+$/, '') ? value : '')
+    checkServer()
   })
+}
+
+/**
+ * Asks the compile server for /health, so the teacher sees at the station,
+ * before any upload, whether it can be reached. Shown only at the station:
+ * in its terminal and under the address in Settings. A plain GET, so the
+ * browser sends it without a preflight; the server answers it for every
+ * page, but with CORS headers only for pages it allows, so a page it
+ * refuses also reads as "not reachable".
+ */
+async function checkServer() {
+  const info = document.getElementById('server-check')
+  const { board } = configuredBoard()
+  // MicroPython boards need no compile server
+  if (!board || board.protocol === 'micropython') {
+    info.textContent = ''
+    return
+  }
+  const server = serverUrl()
+  info.textContent = `Checking the compile server at ${server}…`
+  let ok = false
+  try {
+    const response = await fetch(`${server}/health`, { cache: 'no-store' })
+    ok = response.ok
+  } catch {}
+  // the address was changed again meanwhile: that check reports
+  if (serverUrl() !== server) return
+  const text = ok
+    ? `Compile server reachable at ${server}`
+    : `Compile server not reachable at ${server}. Is the address right, is the server running, and does it allow this page? Uploads won't work until it is reachable.`
+  info.textContent = text
+  info.classList.toggle('error', !ok)
+  term.writeln(`\r\n${ok ? DIM : RED}[${text}]${RESET}`)
 }
 
 // ---------------------------------------------------------------------

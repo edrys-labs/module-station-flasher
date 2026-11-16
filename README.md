@@ -154,6 +154,10 @@ between stations behind one school address.
 2. Leave the window open; the tab may stay in the background or behind other windows. Students enter the
    station's room and upload code.
 
+When the station opens, and when its server address changes, it checks whether the compile server can be
+reached and says so in its terminal and under **Settings**, so a problem shows before the first upload. Only the
+station sees this; MicroPython boards skip it.
+
 Use one Station Flasher per station room: two entries would both take every upload. Only one program can use the
 board's port at a time: close the Arduino IDE's serial monitor and other tabs that
 use the board.
