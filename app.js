@@ -4,6 +4,7 @@ import { Stk500v2 } from './lib/stk500v2.js'
 import { parseIntelHex } from './lib/intel-hex.js'
 import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
 import { loadEsptool, touch1200, waitForPort, flashImages, leaveBootloader, ChipMismatchError } from './lib/esp32.js'
+import { RawRepl, PythonError, NoReplError, SlowBootError } from './lib/micropython.js'
 // timers that keep their pace while the station tab is in the background
 import { after, sleep } from './lib/timers.js'
 
@@ -21,13 +22,18 @@ const STATUS = 'station-flasher.status'
 const DEFAULT_RUN_COMMAND = 'execute'
 const DEFAULT_BAUD = 9600
 const DEFAULT_ESP32_BAUD = 115200
+// MicroPython boards: student code is saved under this name (not main.py, so
+// a board's own start-up program stays) and imported
+const MICROPYTHON_FILE = 'student.py'
 // The public compile server's address goes here once it is deployed; until
 // then a server on the station computer (edrys-compile-server).
 const DEFAULT_SERVER = 'http://localhost:8080'
 
 const ATMEGA328P = [0x1e, 0x95, 0x0f]
-// protocol: stk500v1 (optiboot, ATmegaBOOT), stk500v2 (the Mega's stk500boot)
-// or esptool (ESP32, lib/esp32.js; `chip` as the compile server names it)
+// protocol: stk500v1 (optiboot, ATmegaBOOT), stk500v2 (the Mega's stk500boot),
+// esptool (ESP32, lib/esp32.js; `chip` as the compile server names it) or
+// micropython (no compile server: .py files over the raw REPL, lib/micropython.js;
+// `chunkSize` bytes of a file per command)
 const BOARDS = {
   uno: {
     name: 'Arduino Uno',
@@ -91,6 +97,38 @@ const BOARDS = {
     chip: 'esp32s3',
     nativeUsb: true,
   },
+  // nRF51822 with 16 KB RAM (9 KB free) and Calliope's MicroPython 1.9.2
+  'calliope-v2': {
+    name: 'Calliope mini 1.x/2.x (MicroPython)',
+    protocol: 'micropython',
+    chunkSize: 128,
+    noMicroPython: 'To install it, drag a Calliope MicroPython .hex file onto the board\'s MINI drive.',
+  },
+  // nRF52833 with 128 KB RAM: the same as "Other MicroPython board", only
+  // named. Not tested on a real v3. Its USB id (DAPLink, 0d28:0204) is shared
+  // with the micro:bit and others, so it isn't in SUPPORTED_USB.
+  'calliope-v3': {
+    name: 'Calliope mini 3 (MicroPython)',
+    protocol: 'micropython',
+    chunkSize: 256,
+    generic: true,
+    noMicroPython: 'To install it, drag a Calliope mini 3 MicroPython .hex file onto the board\'s MINI drive.',
+  },
+  pico: {
+    name: 'Raspberry Pi Pico (MicroPython)',
+    protocol: 'micropython',
+    chunkSize: 512,
+    noMicroPython: 'To install it, hold BOOTSEL while plugging the Pico in and copy the MicroPython .uf2 file onto its RPI-RP2 drive.',
+  },
+  // any other board running MicroPython (ESP32, …). The Arduino Alvik is
+  // used with module-micropython-webrepl instead: its boot.py waits for Wi-Fi,
+  // which makes every soft reset slow (15 s measured without a network).
+  micropython: {
+    name: 'Other MicroPython board',
+    protocol: 'micropython',
+    chunkSize: 256,
+    generic: true,
+  },
 }
 // USB ids of the Nano ESP32: its sketch, and its ROM bootloader
 const NANO_ESP32_USB = { vendor: 0x2341, product: 0x0070 }
@@ -123,6 +161,20 @@ const BOARD_NAMES = {
   'nano-esp32': 'nano-esp32',
   'esp32:esp32:nano_nora': 'nano-esp32',
   'arduino:esp32:nano_nora': 'nano-esp32',
+  'calliope mini 1.x/2.x (micropython)': 'calliope-v2',
+  'calliope mini 2': 'calliope-v2',
+  'calliope-v2': 'calliope-v2',
+  calliope: 'calliope-v2',
+  'calliope mini 3 (micropython)': 'calliope-v3',
+  'calliope mini 3': 'calliope-v3',
+  'calliope-v3': 'calliope-v3',
+  'raspberry pi pico (micropython)': 'pico',
+  pico: 'pico',
+  'raspberry pi pico': 'pico',
+  'other micropython board': 'micropython',
+  // the name during development
+  'other micropython board (alvik, esp32)': 'micropython',
+  micropython: 'micropython',
 }
 const CHIPS = {
   '1e950f': 'ATmega328P (Uno, Nano)',
@@ -145,10 +197,11 @@ const STATUS_TEXT = {
   ready: 'Running',
   compiling: 'Compiling',
   flashing: 'Flashing',
+  uploading: 'Uploading',
   error: 'Error',
 }
 // status -> pill colour (edrys-module.css)
-const PILL = { off: '', ready: 'ok', compiling: 'warn', flashing: 'warn', error: 'error' }
+const PILL = { off: '', ready: 'ok', compiling: 'warn', flashing: 'warn', uploading: 'warn', error: 'error' }
 
 // ---------------------------------------------------------------------
 // Terminal
@@ -235,11 +288,12 @@ function configuredBoard() {
 }
 
 // empty: 9600 on AVR boards, 115200 on ESP32 (what nearly all ESP32 examples
-// use, and the speed of the chip's own boot messages)
+// use, and the speed of the chip's own boot messages) and MicroPython (its REPL)
 function monitorBaud() {
   const baud = parseInt(setting('baud'))
   if (baud > 0) return baud
-  return configuredBoard().board?.protocol === 'esptool' ? DEFAULT_ESP32_BAUD : DEFAULT_BAUD
+  const protocol = configuredBoard().board?.protocol
+  return protocol === 'esptool' || protocol === 'micropython' ? DEFAULT_ESP32_BAUD : DEFAULT_BAUD
 }
 
 function runCommand() {
@@ -279,6 +333,7 @@ function renderStatus() {
     if (status.position) text += ` · server queue #${status.position}`
   }
   if (status.phase === 'flashing') text = `Flashing ${whose(status.user)} code · ${status.percent || 0} %`
+  if (status.phase === 'uploading') text = `Uploading ${whose(status.user)} code · ${status.percent || 0} %`
   if (status.phase === 'error') text = status.message || text
   badge.className = ('edrys-pill ' + (PILL[status.phase] || '')).trim()
   badge.textContent = text
@@ -323,14 +378,17 @@ const UNSUPPORTED_USB = {
   '2341:0069': 'Arduino Uno R4 Minima',
   '2341:1002': 'Arduino Uno R4 WiFi',
 }
+// (a Pico running MicroPython, 2e8a:0005, is supported: SUPPORTED_USB)
 const UNSUPPORTED_VENDORS = {
-  0x2e8a: 'Raspberry Pi board (RP2040)',
+  0x2e8a: 'Raspberry Pi board (RP2040) without MicroPython',
 }
 
 // Supported boards that can be told apart by their USB id. Nanos, clones and
 // classic ESP32 devkits use generic USB chips (FTDI, CH340, CP2102), so they
 // aren't listed.
 const SUPPORTED_USB = {
+  '1366:1025': 'calliope-v2',
+  '2e8a:0005': 'pico',
   '2341:0070': 'nano-esp32',
   '2341:0001': 'uno',
   '2341:0043': 'uno',
@@ -355,6 +413,7 @@ function usbId() {
 function unsupportedBoard() {
   if (!port) return null
   const { id, vendor } = usbId()
+  if (SUPPORTED_USB[id]) return null
   return UNSUPPORTED_USB[id] || UNSUPPORTED_VENDORS[vendor] || null
 }
 
@@ -396,6 +455,8 @@ let pending = ''
 let cancelFlush = null
 
 function onMonitorData(bytes) {
+  // the raw REPL's answers while files go to a MicroPython board
+  if (flashing) return
   pending += decoder.decode(bytes, { stream: true })
   if (!cancelFlush) cancelFlush = after(OUTPUT_FLUSH_MS, flushOutput)
 }
@@ -420,6 +481,10 @@ async function startMonitor() {
     // USB-serial chip: DTR/RTS drive EN and IO0; equal lines = run.
     const native = board.nativeUsb || isUsb(port, NANO_ESP32_USB)
     await port.setSignals({ dataTerminalReady: native, requestToSend: false }).catch(() => {})
+  } else if (board?.protocol === 'micropython') {
+    // MicroPython on native USB (TinyUSB) only talks while DTR is on; both
+    // lines on is also "run" for an ESP32 devkit and what pyserial does
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true }).catch(() => {})
   }
   transport = new SerialTransport(port, {
     onError: (error) => say(`\n${DIM}[serial error: ${error.message}]${RESET}\n`),
@@ -476,7 +541,10 @@ async function connectPort(selected) {
     const configured = configuredBoard().board
     say(`\n${DIM}[board connected: ${configured?.name || 'unknown board'}, serial monitor at ${monitorBaud()} baud]${RESET}\n`)
     const looksLike = usbBoard()
-    if (configured && looksLike && looksLike !== configured) {
+    // "MicroPython board" covers a Pico too, not a Calliope (it needs smaller chunks)
+    const covered =
+      configured?.generic && looksLike?.protocol === 'micropython' && looksLike.chunkSize >= configured.chunkSize
+    if (configured && looksLike && looksLike !== configured && !covered) {
       say(
         `${RED}[the station's board looks like an ${looksLike.name}, but the class is set to ${configured.name}. ` +
           `Uploads will fail until board is set right in the module's station settings.]${RESET}\n`
@@ -511,7 +579,7 @@ function needsRomPermission() {
 }
 
 async function serialWrite(text, from) {
-  if (flashing) return say(`\n${DIM}[the board is being flashed, input not sent]${RESET}\n`, from)
+  if (flashing) return say(`\n${DIM}[code is being uploaded to the board, input not sent]${RESET}\n`, from)
   if (!transport) return say(`\n${DIM}[no board connected at the station, input not sent]${RESET}\n`, from)
   try {
     await transport.write(new TextEncoder().encode(text))
@@ -720,6 +788,7 @@ async function runJob({ user, code }) {
     say(`\n${RED}[${name}'s code was not uploaded: ${ROM_NOT_ALLOWED}]${RESET}\n`)
     return
   }
+  if (board.protocol === 'micropython') return runMicroPython(board, code, user)
 
   let request
   try {
@@ -778,6 +847,115 @@ async function runJob({ user, code }) {
     return
   }
   say(`${DIM}[uploaded ${name}'s code, the board runs it now]${RESET}\n`)
+  publish(boardStatus())
+}
+
+// ---------------------------------------------------------------------
+// MicroPython: no compile server; the station writes the .py files to the
+// board through its raw REPL and imports the main one in the normal REPL,
+// so the program's output and students' typing go through the monitor.
+
+// a file name the board's file system and `import` take
+const PY_FILE = /^[A-Za-z0-9_-]{1,40}(\.[A-Za-z0-9]{1,8})?$/
+const PY_MODULE = /^[A-Za-z_][A-Za-z0-9_]*\.py$/
+
+/**
+ * The editor's message -> files for the board and the module to import.
+ * One file is saved as student.py; in a project, main.py (or else the first
+ * .py file) is the one that runs, and main.py is saved as student.py too.
+ */
+function toPythonFiles(code) {
+  const text = typeof code === 'string' ? code : JSON.stringify(code)
+  if (text.length > MAX_CODE) throw new Error(`the code is too long (${text.length} characters, at most ${MAX_CODE})`)
+  let project = null
+  try {
+    project = JSON.parse(text)
+  } catch {}
+  if (!project || typeof project.file !== 'object' || project.file === null || Array.isArray(project.file)) {
+    return { files: [{ name: MICROPYTHON_FILE, content: text }], module: MICROPYTHON_FILE.slice(0, -3) }
+  }
+  const names = Object.keys(project.file)
+  const bad = names.find((name) => !PY_FILE.test(name))
+  if (bad !== undefined) throw new Error(`"${plain(bad, 60)}" is no file name a MicroPython board takes (letters, digits, _ and -, no folders)`)
+  const main = names.includes('main.py') ? 'main.py' : names.find((name) => PY_MODULE.test(name))
+  if (!main) throw new Error(`the project has no .py file to run (files: ${names.join(', ') || 'none'})`)
+  if (main === 'main.py' && names.includes(MICROPYTHON_FILE)) {
+    throw new Error(`a project with main.py can't also have ${MICROPYTHON_FILE} (main.py is saved under that name)`)
+  }
+  const saved = (name) => (name === 'main.py' ? MICROPYTHON_FILE : name)
+  return {
+    files: names.map((name) => ({ name: saved(name), content: String(project.file[name]) })),
+    module: saved(main).slice(0, -3),
+  }
+}
+
+function explainMicroPythonError(error, board) {
+  if (!port) return 'the board was unplugged'
+  if (error instanceof SlowBootError) return error.message
+  if (error instanceof NoReplError) {
+    return `the board does not answer like MicroPython (${error.message}). Does it run MicroPython? ${board.noMicroPython || ''}`.trim()
+  }
+  if (error instanceof PythonError) {
+    if (/\b(28|ENOSPC)\b/.test(error.message)) return `the board's flash is full (${plain(error.message, 200)})`
+    return `the board refused the file: ${plain(error.message, 200)}`
+  }
+  return error.message
+}
+
+async function runMicroPython(board, code, user) {
+  const name = nameOf(user)
+  let project
+  try {
+    project = toPythonFiles(code)
+  } catch (error) {
+    say(`\n${RED}[${name}'s code: ${error.message}]${RESET}\n`)
+    return
+  }
+  const encoder = new TextEncoder()
+  const files = project.files.map((f) => ({ name: f.name, bytes: encoder.encode(f.content) }))
+  const total = files.reduce((n, f) => n + f.bytes.length, 0)
+
+  say(`\n${DIM}[uploading ${name}'s code to the ${board.name} (${files.length > 1 ? `${files.length} files, ` : ''}${total} bytes)…]${RESET}\n`)
+  publish({ phase: 'uploading', user, position: null, percent: 0, message: null })
+  const t = transport
+  flushOutput()
+  flashing = true
+  const repl = new RawRepl(t)
+  let inRawRepl = false
+  try {
+    await repl.enter()
+    inRawRepl = true
+    await repl.softReset()
+    let done = 0
+    for (const f of files) {
+      await repl.writeFile(f.name, f.bytes, board.chunkSize, (n) => {
+        const percent = total ? Math.floor(((done + n) / total) * 20) * 5 : 100
+        if (percent !== status.percent) publish({ percent })
+      })
+      done += f.bytes.length
+    }
+  } catch (error) {
+    say(`${RED}[uploading failed: ${explainMicroPythonError(error, board)}]${RESET}\n`)
+    publish({ ...boardStatus(), phase: port ? 'error' : 'off', message: port ? 'Upload failed' : null })
+    return
+  } finally {
+    repl.close()
+    flashing = false
+    // back to the normal REPL; its banner and prompt show in the terminal
+    if (inRawRepl && transport === t) await repl.leave().catch(() => {})
+  }
+  if (transport !== t) {
+    say(`\n${RED}[the board was unplugged, ${name}'s code was not started]${RESET}\n`)
+    return
+  }
+  try {
+    await t.write(encoder.encode(`import ${project.module}\r`))
+  } catch (error) {
+    say(`${RED}[could not start the program: ${error.message}]${RESET}\n`)
+    publish({ ...boardStatus(), phase: 'error', message: 'Upload failed' })
+    return
+  }
+  say(`${DIM}[uploaded ${name}'s code, the board runs it now; Ctrl-C in the terminal stops it]${RESET}\n`)
   publish(boardStatus())
 }
 

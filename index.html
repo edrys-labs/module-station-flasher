@@ -6,7 +6,7 @@
     <title>Station Flasher</title>
     <meta
       name="description"
-      content="Students upload Arduino code to the board at the station (Uno, Nano, Mega, ESP32, Nano ESP32): the station compiles it on a compile server, flashes it over Web Serial and shows the board's serial output to everyone in the station room. No Docker needed at the station."
+      content="Students upload code to the board at the station. Arduino (Uno, Nano, Mega, ESP32, Nano ESP32): the station compiles it on a compile server and flashes it over Web Serial. MicroPython (Calliope mini, Raspberry Pi Pico and others): the station copies the .py files to the board and runs them. The board's serial output reaches everyone in the station room. No Docker needed at the station."
     />
     <meta name="show-in" content="station" />
     <meta name="icon" content="mdi-chip" />
@@ -16,13 +16,13 @@
         'stationConfig': {
           'board': {
             'type': 'select',
-            'options': ['Arduino Uno', 'Arduino Nano', 'Arduino Nano (old bootloader)', 'Arduino Mega 2560', 'ESP32 (classic devkit)', 'Arduino Nano ESP32'],
+            'options': ['Arduino Uno', 'Arduino Nano', 'Arduino Nano (old bootloader)', 'Arduino Mega 2560', 'ESP32 (classic devkit)', 'Arduino Nano ESP32', 'Calliope mini 1.x/2.x (MicroPython)', 'Calliope mini 3 (MicroPython)', 'Raspberry Pi Pico (MicroPython)', 'Other MicroPython board'],
             'default': 'Arduino Uno',
-            'hint': 'The board at the stations. Older Nanos and most clones need (old bootloader). ESP32 devkits with a CH340 or CP2102 chip: ESP32 (classic devkit).'
+            'hint': 'The board at the stations. Older Nanos and most clones need (old bootloader). ESP32 devkits with a CH340 or CP2102 chip: ESP32 (classic devkit). MicroPython boards run Python code and need no compile server; MicroPython must already be installed on them.'
           },
           'baud': {
             'type': 'number',
-            'hint': 'Baud rate of the serial monitor, as in Serial.begin() in the code of the students. Empty: 9600 on Arduino Uno, Nano and Mega, 115200 on ESP32 boards.'
+            'hint': 'Baud rate of the serial monitor, as in Serial.begin() in the code of the students. Empty: 9600 on Arduino Uno, Nano and Mega, 115200 on ESP32 and MicroPython boards.'
           },
           'runCommand': {
             'type': 'string',

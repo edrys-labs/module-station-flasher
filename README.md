@@ -1,8 +1,9 @@
 # Station Flasher
 
-An [edrys-Lite](https://github.com/edrys-labs/edrys-Lite) station module: students upload Arduino code to the
-board at the station. The station sends the code to a compile server, gets the compiled program back and flashes
-the board over Web Serial. Everyone in the station room sees the progress, compile errors and the board's serial output,
+An [edrys-Lite](https://github.com/edrys-labs/edrys-Lite) station module: students upload code to the board at
+the station. Arduino code: the station sends it to a compile server, gets the compiled program back and flashes
+the board over Web Serial. MicroPython code: the station copies the `.py` files to the board and runs them, with
+no compile server. Everyone in the station room sees the progress, compile errors and the board's serial output,
 and can type to the board.
 
 ![A student's view: a compile error, then an upload to the Uno and the program's output](screenshot.png)
@@ -11,14 +12,16 @@ The station needs only Chrome or Edge and a board on USB. It doesn't need Docker
 
 Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones), Arduino Mega
 2560, classic ESP32 devkits (with a CH340 or CP2102 USB chip), Arduino Nano ESP32 (also on the Arduino Alvik).
-Boards the module recognises by their USB id but can't flash (Leonardo, Micro, Nano Every, Uno R4, RP2040
-boards) are named at the station and in the room; their serial monitor still works. If an Uno, a Mega or a Nano
-ESP32 is connected while the class is set to another board, the station says so.
+With MicroPython: Calliope mini 1.x/2.x, Calliope mini 3 (not tested on a real board yet), Raspberry Pi Pico, and other boards running MicroPython (an ESP32, for
+example). Boards the module recognises by their USB id but can't flash (Leonardo, Micro, Nano Every, Uno R4, RP2040
+boards without MicroPython) are named at the station and in the room; their serial monitor still works. If an
+Uno, a Mega, a Nano ESP32, a Calliope mini or a Pico is connected while the class is set to another board, the
+station says so.
 
 A typical sketch flashes in about a second on AVR boards. Big programs take longer, as with the Arduino IDE:
 150 KB on a Mega takes about 45 s. ESP32 boards get the whole flash layout the Arduino IDE writes (bootloader,
 partition table, app, on the Nano ESP32 also Arduino's recovery program): about 3 s on a classic ESP32, 5 s on a
-Nano ESP32.
+Nano ESP32. A MicroPython program reaches a Calliope mini 2 in about half a second.
 
 The module follows the classroom's light or dark theme; the terminal stays dark.
 
@@ -33,6 +36,8 @@ The module follows the classroom's light or dark theme; the terminal stays dark.
    it back to verify it. ESP32: it writes the images with [esptool-js](https://github.com/espressif/esptool-js)
    (see below).
 5. It reopens the serial monitor; the program's output goes to everyone in the room.
+
+On MicroPython boards, steps 3 and 4 are different; see [MicroPython](#micropython).
 
 ### ESP32
 
@@ -58,6 +63,46 @@ with timers from a worker.
 Flashing has to happen at the station, because the board is on the station's USB. The compile server does the
 heavy part: compiling.
 
+### MicroPython
+
+MicroPython must already be installed on the board; the module doesn't install it. The board then needs no compile
+server: the station talks to MicroPython's REPL over the same serial port the monitor uses.
+
+1. It stops the running program (Ctrl-C), enters the raw REPL (Ctrl-A) and soft resets the board, which frees its
+   RAM without running the board's `main.py`.
+2. It writes the student's code to the file `student.py`, a small piece per command. The Calliope mini 1.x/2.x
+   has about 9 KB of free RAM and fails with `MemoryError` when one command is longer than about 1,800
+   characters, so it gets 128 bytes per command.
+3. It goes back to the normal REPL (Ctrl-B) and types `import student`. The program's output, and the `>>>` prompt
+   when it ends, go to everyone in the room. Students can type to the program (`input()`), stop it with Ctrl-C in
+   the terminal and try things at the prompt.
+
+The board's own `main.py` stays untouched, so the board keeps its start-up program. After a reset
+or a replug the board runs that program again, not the student's code; the student uploads again.
+
+In a project with several files (module-editor's multi-file mode), every file is copied under its own name and
+`main.py` runs (saved as `student.py`); without a `main.py`, the first `.py` file runs. File names may contain
+letters, digits, `_` and `-`, no folders.
+
+Installing MicroPython:
+
+- **Calliope mini 1.x/2.x:** drag Calliope's MicroPython `.hex` file onto its `MINI` drive. Its USB chip runs
+  SEGGER J-Link firmware, so the browser can't flash it; that's not needed for uploads, which go over serial.
+- **Calliope mini 3:** drag the Calliope mini 3 MicroPython `.hex` file onto its `MINI` drive.
+- **Raspberry Pi Pico:** hold BOOTSEL while plugging it in and copy the MicroPython `.uf2` file onto the
+  `RPI-RP2` drive.
+- **ESP32:** the official MicroPython firmware, written once with esptool or Thonny.
+
+The soft reset runs the board's `boot.py`, on every upload. If `boot.py` waits for something, such as Wi-Fi, each
+upload waits too, and after 5 s the module gives up and says so. A board at a USB station needs no Wi-Fi in
+`boot.py`. For that reason the Arduino Alvik, whose `boot.py` usually joins Wi-Fi and starts WebREPL (15 s per
+soft reset without a network, measured), is used with the
+[WebREPL module](https://github.com/edrys-labs/module-micropython-webrepl) instead.
+
+A Calliope mini 2 needs small programs: the code is compiled on the board, in its 9 KB of RAM. Larger programs
+fail at `import student` with a `MemoryError` in the terminal. Boards with more RAM (Calliope mini 3, Pico,
+ESP32) don't have this limit.
+
 ## Lab entry
 
 Add the module next to an editor in the station's room:
@@ -78,14 +123,17 @@ modules:
     showInCustom: station
 ```
 
+For a MicroPython board, set the editor's `language` to `python` and `board`, for example, to
+`Calliope mini 1.x/2.x (MicroPython)`; `baud`, `server` and `token` aren't needed.
+
 ## Configuration
 
 All fields are in `stationConfig` (the teacher sets them for every station of the class):
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano`, `Arduino Nano (old bootloader)`, `Arduino Mega 2560`, `ESP32 (classic devkit)` or `Arduino Nano ESP32`. Older Nanos and most clones need the old bootloader. |
-| `baud` | `9600` (AVR), `115200` (ESP32) | baud rate of the serial monitor, as in `Serial.begin()` in the students' code. On the Nano ESP32 (native USB) it doesn't matter; on a classic ESP32 it must match. |
+| `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano`, `Arduino Nano (old bootloader)`, `Arduino Mega 2560`, `ESP32 (classic devkit)`, `Arduino Nano ESP32`, `Calliope mini 1.x/2.x (MicroPython)`, `Calliope mini 3 (MicroPython)`, `Raspberry Pi Pico (MicroPython)` or `Other MicroPython board`. Older Nanos and most clones need the old bootloader. |
+| `baud` | `9600` (AVR), `115200` (ESP32, MicroPython) | baud rate of the serial monitor, as in `Serial.begin()` in the students' code. On the Nano ESP32 (native USB) it doesn't matter; on a classic ESP32 it must match. MicroPython boards use 115200. |
 | `runCommand` | `execute` | message subject that uploads code; the same as `runCommand` of the editor |
 | `server` | `http://localhost:8080` | address of the compile server; a school can run its own edrys-compile-server |
 | `token` | none | only if the compile server requires a token |
@@ -114,6 +162,10 @@ If flashing fails with "the board did not answer", the `board` setting probably 
 Nano, try the other Nano entry. A classic ESP32 devkit without an auto-reset circuit needs its BOOT button held
 while the upload starts.
 
+If a MicroPython upload fails with "the board does not answer like MicroPython", MicroPython isn't installed on
+the board (a Calliope with a MakeCode program, for example), or a program on it ignores Ctrl-C: install
+MicroPython, or press the board's reset button and upload again.
+
 On Linux, if the station reports "serial error: The device has been lost" right after connecting although the
 board is still plugged in, another program (avrdude, the Arduino IDE, a Python script) left the port in a mode
 Chrome can't read. Unplug and replug the board, or run `stty -F /dev/ttyACM0 min 1`.
@@ -123,7 +175,7 @@ Chrome can't read. Unplug and replug the board, or run `stty -F /dev/ttyACM0 min
 | | |
 |---|---|
 | `show-in` | `station` |
-| Listens to | `execute` (or `runCommand`) from any module in the room: the sketch as a string, or `JSON.stringify({file: {name: content}})` with several files, as module-editor sends them |
+| Listens to | `execute` (or `runCommand`) from any module in the room: the sketch or Python program as a string, or `JSON.stringify({file: {name: content}})` with several files, as module-editor sends them |
 | Messages | `station-flasher.output` (station → room: terminal text), `station-flasher.input` (room → station: keystrokes) |
 | State | `station-flasher.status`: `{phase, board, baud, user, position, percent, message, queue}`, written by the station |
 | Browsers | station: Chrome, Edge (Web Serial); everyone else: any browser |
@@ -140,7 +192,8 @@ npx serve --cors .   # or any server that sends CORS headers
 Tests are in [edrys-module-tests](https://github.com/edrys-labs/edrys-module-tests)
 (`modules/module-station-flasher`). They use a fake compile server and a fake Arduino with an STK500 bootloader
 behind a fake Web Serial port; for ESP32, a fake board that behaves as the real ones did on the bench, and a fake
-esptool-js served in place of the jsdelivr one.
+esptool-js served in place of the jsdelivr one; for MicroPython, a fake raw REPL that answers as a real Calliope
+mini 2 did, including its `MemoryError` on long commands.
 
 ## Credits
 
