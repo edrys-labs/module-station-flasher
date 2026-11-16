@@ -1,5 +1,6 @@
 import { FitAddon } from './xterm/xterm-addon-fit.js'
 import { Stk500, SignatureError, VerifyError, toHex } from './lib/stk500.js'
+import { Stk500v2 } from './lib/stk500v2.js'
 import { parseIntelHex } from './lib/intel-hex.js'
 import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
 // timers that keep their pace while the station tab is in the background
@@ -23,10 +24,12 @@ const DEFAULT_BAUD = 9600
 const DEFAULT_SERVER = 'http://localhost:8080'
 
 const ATMEGA328P = [0x1e, 0x95, 0x0f]
+// protocol: stk500v1 (optiboot, ATmegaBOOT) or stk500v2 (the Mega's stk500boot)
 const BOARDS = {
   uno: {
     name: 'Arduino Uno',
     fqbn: 'arduino:avr:uno',
+    protocol: 'stk500v1',
     uploadBaud: 115200,
     signature: ATMEGA328P,
     pageSize: 128,
@@ -35,6 +38,7 @@ const BOARDS = {
   nano: {
     name: 'Arduino Nano',
     fqbn: 'arduino:avr:nano',
+    protocol: 'stk500v1',
     uploadBaud: 115200,
     signature: ATMEGA328P,
     pageSize: 128,
@@ -45,10 +49,27 @@ const BOARDS = {
   'nano-old': {
     name: 'Arduino Nano (old bootloader)',
     fqbn: 'arduino:avr:nano',
+    protocol: 'stk500v1',
     uploadBaud: 57600,
     signature: ATMEGA328P,
     pageSize: 128,
     maxSize: 30720,
+  },
+  mega: {
+    name: 'Arduino Mega 2560',
+    fqbn: 'arduino:avr:mega',
+    protocol: 'stk500v2',
+    uploadBaud: 115200,
+    signature: [0x1e, 0x98, 0x01],
+    pageSize: 256,
+    maxSize: 253952,
+    // 128K words: addresses carry the extended flag, as avrdude sends them
+    extendedAddress: true,
+    // Its bootloader ignores everything if the first bytes come within
+    // ~100 ms of the reset, and starts the program after ~1 s: measured on a
+    // Mega 2560 (2341:0010), it answers when the first message comes
+    // 100–800 ms after the reset.
+    bootDelay: 200,
   },
 }
 // what a lab author may write for `board`
@@ -62,6 +83,11 @@ const BOARD_NAMES = {
   'arduino nano (old bootloader)': 'nano-old',
   'nano-old': 'nano-old',
   'arduino:avr:nano:cpu=atmega328old': 'nano-old',
+  'arduino mega 2560': 'mega',
+  'arduino mega': 'mega',
+  mega: 'mega',
+  mega2560: 'mega',
+  'arduino:avr:mega': 'mega',
 }
 const CHIPS = {
   '1e950f': 'ATmega328P (Uno, Nano)',
@@ -73,7 +99,8 @@ const CHIPS = {
 
 const POLL_MS = 1000
 const COMPILE_TIMEOUT_MS = 5 * 60_000
-const STK_TIMEOUT_MS = 400
+// per command; a Mega page is twice as big, and AVR068 allows its bootloader more
+const STK_TIMEOUT_MS = { stk500v1: 400, stk500v2: 1000 }
 const MAX_CODE = 250_000 // the server takes 256 KB per request
 const MAX_LOG = 8000
 const OUTPUT_FLUSH_MS = 50
@@ -251,8 +278,6 @@ function say(text, user) {
 // works. Unknown ids (clones with CH340 or FTDI chips) are tried anyway.
 const UNSUPPORTED_USB = {
   '2341:0070': 'Arduino Nano ESP32',
-  '2341:0010': 'Arduino Mega 2560',
-  '2341:0042': 'Arduino Mega 2560',
   '2341:0036': 'Arduino Leonardo',
   '2341:8036': 'Arduino Leonardo',
   '2341:0037': 'Arduino Micro',
@@ -266,15 +291,39 @@ const UNSUPPORTED_VENDORS = {
   0x303a: 'Espressif board (ESP32)',
 }
 
+// Supported boards that can be told apart by their USB id. Nanos and clones
+// use generic USB chips (FTDI, CH340), so they aren't listed.
+const SUPPORTED_USB = {
+  '2341:0001': 'uno',
+  '2341:0043': 'uno',
+  '2341:0243': 'uno',
+  '2a03:0043': 'uno',
+  '2341:0010': 'mega',
+  '2341:0042': 'mega',
+  '2a03:0042': 'mega',
+}
+
+// The connected port's USB id as "vvvv:pppp" and its vendor id
+function usbId() {
+  let info = {}
+  try {
+    info = port?.getInfo?.() || {}
+  } catch {}
+  const hex = (n) => (typeof n === 'number' ? n.toString(16).padStart(4, '0') : '')
+  return { id: `${hex(info.usbVendorId)}:${hex(info.usbProductId)}`, vendor: info.usbVendorId }
+}
+
 // The connected board, if its USB id says the flasher can't flash it
 function unsupportedBoard() {
   if (!port) return null
-  let info = {}
-  try {
-    info = port.getInfo?.() || {}
-  } catch {}
-  const hex = (n) => (typeof n === 'number' ? n.toString(16).padStart(4, '0') : '')
-  return UNSUPPORTED_USB[`${hex(info.usbVendorId)}:${hex(info.usbProductId)}`] || UNSUPPORTED_VENDORS[info.usbVendorId] || null
+  const { id, vendor } = usbId()
+  return UNSUPPORTED_USB[id] || UNSUPPORTED_VENDORS[vendor] || null
+}
+
+// The supported board the connected one looks like, by its USB id, or null
+function usbBoard() {
+  if (!port) return null
+  return BOARDS[SUPPORTED_USB[usbId().id]] || null
 }
 
 function unsupportedText(detected) {
@@ -362,7 +411,15 @@ async function connectPort(selected) {
   if (detected) {
     say(`\n${RED}[${unsupportedText(detected)}. Uploads won't work; the serial monitor does (${monitorBaud()} baud).]${RESET}\n`)
   } else {
-    say(`\n${DIM}[board connected: ${configuredBoard().board?.name || 'unknown board'}, serial monitor at ${monitorBaud()} baud]${RESET}\n`)
+    const configured = configuredBoard().board
+    say(`\n${DIM}[board connected: ${configured?.name || 'unknown board'}, serial monitor at ${monitorBaud()} baud]${RESET}\n`)
+    const looksLike = usbBoard()
+    if (configured && looksLike && looksLike !== configured) {
+      say(
+        `${RED}[the station's board looks like an ${looksLike.name}, but the class is set to ${configured.name}. ` +
+          `Uploads will fail until board is set right in the module's station settings.]${RESET}\n`
+      )
+    }
   }
 }
 
@@ -511,10 +568,17 @@ async function flash(board, program, onProgress) {
     const t = new SerialTransport(p)
     try {
       await resetIntoBootloader(p)
-      await new Stk500().bootload(
+      if (board.bootDelay) await sleep(board.bootDelay)
+      const programmer = board.protocol === 'stk500v2' ? new Stk500v2() : new Stk500()
+      await programmer.bootload(
         t,
         program,
-        { signature: board.signature, pageSize: board.pageSize, timeout: STK_TIMEOUT_MS },
+        {
+          signature: board.signature,
+          pageSize: board.pageSize,
+          timeout: STK_TIMEOUT_MS[board.protocol],
+          extendedAddress: board.extendedAddress,
+        },
         onProgress
       )
     } finally {
@@ -542,9 +606,13 @@ function explainFlashError(error, board) {
   }
   if (error instanceof VerifyError) return 'the program read back from the board differs from what was written. Try again.'
   if (/timeout/.test(error.message)) {
+    const looksLike = usbBoard()
+    if (looksLike && looksLike !== board) {
+      return `the board did not answer (${error.message}). It looks like an ${looksLike.name}: set board in the station settings.`
+    }
     const other = board.uploadBaud === 57600 ? 'Arduino Nano' : 'Arduino Nano (old bootloader)'
     return (
-      `the board did not answer (${error.message}). Is it a ${board.name}? ` +
+      `the board did not answer (${error.message}). Is it an ${board.name}? ` +
       `For a Nano, try "${other}" as board in the station settings.`
     )
   }

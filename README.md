@@ -9,10 +9,14 @@ and can type to the board.
 
 The station needs only Chrome or Edge and a board on USB. It doesn't need Docker or the Arduino IDE.
 
-Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones). Boards the
-module recognises by their USB id but can't flash (Nano ESP32, as on the Arduino Alvik; Mega; Leonardo; Micro;
-Nano Every; Uno R4; RP2040 and ESP32 boards) are named at the station and in the room; their serial monitor still
-works.
+Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones), Arduino Mega
+2560. Boards the module recognises by their USB id but can't flash (Nano ESP32, as on the Arduino Alvik;
+Leonardo; Micro; Nano Every; Uno R4; RP2040 and ESP32 boards) are named at the station and in the room; their
+serial monitor still works. If an Uno or a Mega is connected while the class is set to another board, the
+station says so.
+
+A typical sketch flashes in about a second. Big programs take longer, as with the Arduino IDE: 150 KB on a Mega
+takes about 45 s.
 
 The module follows the classroom's light or dark theme; the terminal stays dark.
 
@@ -56,7 +60,7 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano` or `Arduino Nano (old bootloader)`. Older Nanos and most clones need the last one. |
+| `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano`, `Arduino Nano (old bootloader)` or `Arduino Mega 2560`. Older Nanos and most clones need the old bootloader. |
 | `baud` | `9600` | baud rate of the serial monitor, as in `Serial.begin()` in the students' code |
 | `runCommand` | `execute` | message subject that uploads code; the same as `runCommand` of the editor |
 | `server` | `http://localhost:8080` | address of the compile server; a school can run its own edrys-compile-server |
@@ -83,6 +87,10 @@ use the board.
 
 If flashing fails with "the board did not answer", the `board` setting probably doesn't match the board. For a
 Nano, try the other Nano entry.
+
+On Linux, if the station reports "serial error: The device has been lost" right after connecting although the
+board is still plugged in, another program (avrdude, the Arduino IDE, a Python script) left the port in a mode
+Chrome can't read. Unplug and replug the board, or run `stty -F /dev/ttyACM0 min 1`.
 
 ## Contract
 
@@ -111,6 +119,8 @@ behind a fake Web Serial port.
 
 `lib/stk500.js` is based on [js-stk500v1](https://github.com/jacobrosenthal/js-stk500v1) (npm `stk500` 2.0.3),
 © 2014 Jacob Rosenthal, MIT License. The changes are listed at the top of that file.
+`lib/stk500v2.js` (Mega 2560) follows Atmel's AVR068 and avrdude; its command parameters are those of
+[js-stk500](https://github.com/Pinoccio/js-stk500) (npm `stk500-v2`), © 2014 Pinoccio, MIT License.
 `xterm/` is [xterm.js](https://github.com/xtermjs/xterm.js), MIT License.
 
 ## License
