@@ -3,7 +3,7 @@ import { Stk500, SignatureError, VerifyError, toHex } from './lib/stk500.js'
 import { Stk500v2 } from './lib/stk500v2.js'
 import { parseIntelHex } from './lib/intel-hex.js'
 import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
-import { loadEsptool, touch1200, waitForPort, flashImages, leaveBootloader, ChipMismatchError } from './lib/esp32.js'
+import { loadEsptool, isUsb, touch1200, waitForPort, flashImages, leaveBootloader, ChipMismatchError } from './lib/esp32.js'
 import { RawRepl, PythonError, NoReplError, SlowBootError } from './lib/micropython.js'
 // timers that keep their pace while the station tab is in the background
 import { after, sleep } from './lib/timers.js'
@@ -462,11 +462,6 @@ function flushOutput() {
   pending = ''
 }
 
-const isUsb = (p, { vendor, product }) => {
-  const info = p?.getInfo?.() || {}
-  return info.usbVendorId === vendor && info.usbProductId === product
-}
-
 async function startMonitor() {
   await port.open({ baudRate: monitorBaud() })
   const { board } = configuredBoard()
@@ -582,23 +577,28 @@ async function serialWrite(text, from) {
   }
 }
 
-// The editor's message -> files for the compile server
-function toFiles(code) {
+// The editor's message: one program as `text`, or a project's `file`
+// ({name: content}, else null)
+function parseProject(code) {
   const text = typeof code === 'string' ? code : JSON.stringify(code)
   if (text.length > MAX_CODE) throw new Error(`the code is too long (${text.length} characters, at most ${MAX_CODE})`)
-  let project = null
+  let file = null
   try {
-    project = JSON.parse(text)
+    file = JSON.parse(text)?.file
   } catch {}
-  if (!project || typeof project.file !== 'object' || project.file === null || Array.isArray(project.file)) {
-    return { files: [{ name: 'sketch.ino', content: text }] }
-  }
-  const names = Object.keys(project.file)
+  return { text, file: file && typeof file === 'object' && !Array.isArray(file) ? file : null }
+}
+
+// The editor's message -> files for the compile server
+function toFiles(code) {
+  const { text, file } = parseProject(code)
+  if (!file) return { files: [{ name: 'sketch.ino', content: text }] }
+  const names = Object.keys(file)
   const inos = names.filter((name) => name.endsWith('.ino'))
   if (!inos.length) throw new Error(`the project has no .ino file (files: ${names.join(', ') || 'none'})`)
   const main = inos.includes('sketch.ino') ? 'sketch.ino' : inos[0]
   return {
-    files: names.map((name) => ({ name, content: String(project.file[name]) })),
+    files: names.map((name) => ({ name, content: String(file[name]) })),
     main: inos.length > 1 ? main : undefined,
   }
 }
@@ -729,14 +729,7 @@ async function flash(board, program, onProgress) {
     }
   } finally {
     flashing = false
-    // unplugged during the flash: the disconnect handler cleared `port`
-    if (port) {
-      try {
-        await startMonitor()
-      } catch (error) {
-        say(`\n${RED}[could not reopen the serial monitor: ${error.message}]${RESET}\n`)
-      }
-    }
+    await reconnectBoard(board, p)
   }
 }
 
@@ -822,21 +815,30 @@ async function runJob({ user, code }) {
     publish({ ...boardStatus(), phase: 'error', message: 'Bad program from the server' })
     return
   }
+  return flashAndReport(board, name, `${program.length} bytes`, explainFlashError, (onPercent) =>
+    flash(board, program, ({ phase, done, total }) => {
+      // writing is the first half, reading back the second
+      onPercent((((phase === 'write' ? 0 : total) + done) / (2 * total)) * 100)
+    })
+  )
+}
+
+// The end of an AVR or ESP32 upload: flash with `doFlash(onPercent)`, tell the room
+async function flashAndReport(board, name, what, explain, doFlash) {
   if (!port) {
     say(`\n${RED}[the board was unplugged, ${name}'s code was not uploaded]${RESET}\n`)
     return
   }
-
-  say(`${DIM}[flashing ${program.length} bytes…]${RESET}\n`)
+  say(`${DIM}[flashing ${what}…]${RESET}\n`)
   publish({ phase: 'flashing', position: null, percent: 0 })
   try {
-    await flash(board, program, ({ phase, done, total }) => {
-      // writing is the first half, reading back the second
-      const percent = Math.floor(((phase === 'write' ? 0 : total) + done) / (2 * total) * 20) * 5
+    await doFlash((value) => {
+      // in steps of 5, so the room state changes 20 times, not per page
+      const percent = Math.floor(value / 5) * 5
       if (percent !== status.percent) publish({ percent })
     })
   } catch (error) {
-    say(`${RED}[flashing failed: ${explainFlashError(error, board)}]${RESET}\n`)
+    say(`${RED}[flashing failed: ${explain(error, board)}]${RESET}\n`)
     publish({ ...boardStatus(), phase: port ? 'error' : 'off', message: port ? 'Flashing failed' : null })
     return
   }
@@ -859,16 +861,9 @@ const PY_MODULE = /^[A-Za-z_][A-Za-z0-9_]*\.py$/
  * .py file) is the one that runs, and main.py is saved as student.py too.
  */
 function toPythonFiles(code) {
-  const text = typeof code === 'string' ? code : JSON.stringify(code)
-  if (text.length > MAX_CODE) throw new Error(`the code is too long (${text.length} characters, at most ${MAX_CODE})`)
-  let project = null
-  try {
-    project = JSON.parse(text)
-  } catch {}
-  if (!project || typeof project.file !== 'object' || project.file === null || Array.isArray(project.file)) {
-    return { files: [{ name: MICROPYTHON_FILE, content: text }], module: MICROPYTHON_FILE.slice(0, -3) }
-  }
-  const names = Object.keys(project.file)
+  const { text, file } = parseProject(code)
+  if (!file) return { files: [{ name: MICROPYTHON_FILE, content: text }], module: MICROPYTHON_FILE.slice(0, -3) }
+  const names = Object.keys(file)
   const bad = names.find((name) => !PY_FILE.test(name))
   if (bad !== undefined) throw new Error(`"${plain(bad, 60)}" is no file name a MicroPython board takes (letters, digits, _ and -, no folders)`)
   const main = names.includes('main.py') ? 'main.py' : names.find((name) => PY_MODULE.test(name))
@@ -878,7 +873,7 @@ function toPythonFiles(code) {
   }
   const saved = (name) => (name === 'main.py' ? MICROPYTHON_FILE : name)
   return {
-    files: names.map((name) => ({ name: saved(name), content: String(project.file[name]) })),
+    files: names.map((name) => ({ name: saved(name), content: String(file[name]) })),
     module: saved(main).slice(0, -3),
   }
 }
@@ -968,25 +963,9 @@ async function runEsp32(board, artifact, name) {
     publish({ ...boardStatus(), phase: 'error', message: 'Bad program from the server' })
     return
   }
-  if (!port) {
-    say(`\n${RED}[the board was unplugged, ${name}'s code was not uploaded]${RESET}\n`)
-    return
-  }
   const bytes = artifact.images.reduce((n, i) => n + Math.floor((i.data.length * 3) / 4), 0)
-  say(`${DIM}[flashing ${artifact.images.length} images, about ${Math.round(bytes / 1024)} KB…]${RESET}\n`)
-  publish({ phase: 'flashing', position: null, percent: 0 })
-  try {
-    await flashEsp32(board, artifact, (value) => {
-      const percent = Math.floor(value / 5) * 5
-      if (percent !== status.percent) publish({ percent })
-    })
-  } catch (error) {
-    say(`${RED}[flashing failed: ${explainEsp32Error(error, board)}]${RESET}\n`)
-    publish({ ...boardStatus(), phase: port ? 'error' : 'off', message: port ? 'Flashing failed' : null })
-    return
-  }
-  say(`${DIM}[uploaded ${name}'s code, the board runs it now]${RESET}\n`)
-  publish(boardStatus())
+  const what = `${artifact.images.length} images, about ${Math.round(bytes / 1024)} KB`
+  return flashAndReport(board, name, what, explainEsp32Error, (onPercent) => flashEsp32(board, artifact, onPercent))
 }
 
 const ROM_NOT_ALLOWED =
