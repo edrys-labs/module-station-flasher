@@ -136,6 +136,8 @@ const ESP32_ROM_USB = { vendor: 0x303a, product: 0x1001 }
 // how long the board may take to come back as the other USB device
 const ROM_WAIT_MS = 4000
 const SKETCH_WAIT_MS = 8000
+const a = (name) => (/^[aeiou]/i.test(name) ? `an ${name}` : `a ${name}`)
+
 // what a lab author may write for `board`
 const BOARD_NAMES = {
   'arduino uno': 'uno',
@@ -172,8 +174,6 @@ const BOARD_NAMES = {
   pico: 'pico',
   'raspberry pi pico': 'pico',
   'other micropython board': 'micropython',
-  // the name during development
-  'other micropython board (alvik, esp32)': 'micropython',
   micropython: 'micropython',
 }
 const CHIPS = {
@@ -192,14 +192,8 @@ const MAX_CODE = 250_000 // the server takes 256 KB per request
 const MAX_LOG = 8000
 const OUTPUT_FLUSH_MS = 50
 
-const STATUS_TEXT = {
-  off: 'No board connected',
-  ready: 'Running',
-  compiling: 'Compiling',
-  flashing: 'Flashing',
-  uploading: 'Uploading',
-  error: 'Error',
-}
+// the other phases get their text in renderStatus
+const STATUS_TEXT = { off: 'No board connected', ready: 'Running', error: 'Error' }
 // status -> pill colour (edrys-module.css)
 const PILL = { off: '', ready: 'ok', compiling: 'warn', flashing: 'warn', uploading: 'warn', error: 'error' }
 
@@ -546,7 +540,7 @@ async function connectPort(selected) {
       configured?.generic && looksLike?.protocol === 'micropython' && looksLike.chunkSize >= configured.chunkSize
     if (configured && looksLike && looksLike !== configured && !covered) {
       say(
-        `${RED}[the station's board looks like an ${looksLike.name}, but the class is set to ${configured.name}. ` +
+        `${RED}[the station's board looks like ${a(looksLike.name)}, but the class is set to ${configured.name}. ` +
           `Uploads will fail until board is set right in the module's station settings.]${RESET}\n`
       )
     }
@@ -701,7 +695,7 @@ async function compile(board, { files, main }, onPosition) {
             artifact.images.length > 0 &&
             artifact.images.every((i) => Number.isInteger(i?.offset) && i.offset >= 0 && typeof i.data === 'string')
       if (!valid) throw new Error(`compile server sent no ${want === 'hex' ? 'hex file' : 'ESP32 images'}`)
-      return { artifact, hex: artifact.data, log: job.log || '' }
+      return { artifact, log: job.log || '' }
     }
   }
 }
@@ -750,17 +744,17 @@ function explainFlashError(error, board) {
   if (!port) return 'the board was unplugged'
   if (error instanceof SignatureError) {
     const chip = CHIPS[toHex(error.actual)] || `unknown chip ${toHex(error.actual)}`
-    return `the board is a ${chip}, not a ${board.name}. Check board in the station settings.`
+    return `the board is ${a(chip)}, not ${a(board.name)}. Check board in the station settings.`
   }
   if (error instanceof VerifyError) return 'the program read back from the board differs from what was written. Try again.'
   if (/timeout/.test(error.message)) {
     const looksLike = usbBoard()
     if (looksLike && looksLike !== board) {
-      return `the board did not answer (${error.message}). It looks like an ${looksLike.name}: set board in the station settings.`
+      return `the board did not answer (${error.message}). It looks like ${a(looksLike.name)}: set board in the station settings.`
     }
     const other = board.uploadBaud === 57600 ? 'Arduino Nano' : 'Arduino Nano (old bootloader)'
     return (
-      `the board did not answer (${error.message}). Is it an ${board.name}? ` +
+      `the board did not answer (${error.message}). Is it ${a(board.name)}? ` +
       `For a Nano, try "${other}" as board in the station settings.`
     )
   }
@@ -819,7 +813,7 @@ async function runJob({ user, code }) {
 
   let program
   try {
-    program = parseIntelHex(result.hex)
+    program = parseIntelHex(result.artifact.data)
     if (program.length > board.maxSize) {
       throw new Error(`the program needs ${program.length} bytes, the ${board.name} holds ${board.maxSize}`)
     }
@@ -896,7 +890,7 @@ function explainMicroPythonError(error, board) {
     return `the board does not answer like MicroPython (${error.message}). Does it run MicroPython? ${board.noMicroPython || ''}`.trim()
   }
   if (error instanceof PythonError) {
-    if (/\b(28|ENOSPC)\b/.test(error.message)) return `the board's flash is full (${plain(error.message, 200)})`
+    if (/OSError.*\b(28|ENOSPC)\b/.test(error.message)) return `the board's flash is full (${plain(error.message, 200)})`
     return `the board refused the file: ${plain(error.message, 200)}`
   }
   return error.message
@@ -911,13 +905,17 @@ async function runMicroPython(board, code, user) {
     say(`\n${RED}[${name}'s code: ${error.message}]${RESET}\n`)
     return
   }
+  const t = transport
+  if (!t) {
+    say(`\n${RED}[no board connected at the station, ${name}'s code was not uploaded]${RESET}\n`)
+    return
+  }
   const encoder = new TextEncoder()
   const files = project.files.map((f) => ({ name: f.name, bytes: encoder.encode(f.content) }))
   const total = files.reduce((n, f) => n + f.bytes.length, 0)
 
   say(`\n${DIM}[uploading ${name}'s code to the ${board.name} (${files.length > 1 ? `${files.length} files, ` : ''}${total} bytes)…]${RESET}\n`)
   publish({ phase: 'uploading', user, position: null, percent: 0, message: null })
-  const t = transport
   flushOutput()
   flashing = true
   const repl = new RawRepl(t)
@@ -996,10 +994,9 @@ const ROM_NOT_ALLOWED =
 
 async function flashEsp32(board, artifact, onProgress) {
   const p = port
-  // Nano ESP32 running a sketch: it must reboot into its ROM bootloader,
-  // which the station can only open once it was allowed
+  // Nano ESP32 running a sketch: it must reboot into its ROM bootloader
+  // (runJob checked that the station may open it)
   const viaRom = board.nativeUsb && !isUsb(p, ESP32_ROM_USB)
-  if (viaRom && !Edrys.getItem('romPortAllowed')) throw new StationError(ROM_NOT_ALLOWED)
 
   flashing = true
   // the Nano ESP32 leaves as one USB device and comes back as the other
@@ -1011,9 +1008,16 @@ async function flashEsp32(board, artifact, onProgress) {
       await touch1200(p)
       target = await waitForPort(ESP32_ROM_USB, ROM_WAIT_MS)
       if (!target) {
+        // still its sketch's USB device: it ignored the 1200-baud signal
+        if ((await navigator.serial.getPorts()).some((x) => isUsb(x, NANO_ESP32_USB))) {
+          throw new StationError(
+            'the board did not switch to its bootloader. If it runs MicroPython (e.g. an Alvik), double-tap its reset button, then upload again.'
+          )
+        }
+        // it switched, but this browser may not open the bootloader (any more)
+        Edrys.setItem('romPortAllowed', '')
         throw new StationError(
-          'the board did not switch to its bootloader. If it runs MicroPython (e.g. an Alvik), double-tap its reset button, then upload again. ' +
-            'If "Allow bootloader port" was clicked in another browser, click it here too.'
+          'this browser may not open the board\'s bootloader. Press the board\'s reset button, click "Allow bootloader port" at the station, then upload again.'
         )
       }
     }
@@ -1054,11 +1058,12 @@ async function reconnectBoard(board, previous) {
 }
 
 function explainEsp32Error(error, board) {
-  if (!port) return 'the board was unplugged'
+  // before `!port`: a Nano ESP32 left in its bootloader has no port either
   if (error instanceof StationError) return error.message
   if (error instanceof ChipMismatchError) {
     return `${error.message}. Check board in the station settings (it is set to ${board.name}).`
   }
+  if (!port) return 'the board was unplugged'
   if (/failed to connect|timeout|timed out/i.test(error.message)) {
     return board.nativeUsb
       ? `the board did not answer (${error.message}). Press its reset button and upload again.`
@@ -1197,14 +1202,8 @@ function setupSettings() {
   })
 }
 
-/**
- * Asks the compile server for /health, so the teacher sees at the station,
- * before any upload, whether it can be reached. Shown only at the station:
- * in its terminal and under the address in Settings. A plain GET, so the
- * browser sends it without a preflight; the server answers it for every
- * page, but with CORS headers only for pages it allows, so a page it
- * refuses also reads as "not reachable".
- */
+// Station only: is the compile server reachable? (GET /health; a server that
+// refuses this page sends no CORS headers, which also reads as "not reachable")
 async function checkServer() {
   const info = document.getElementById('server-check')
   const { board } = configuredBoard()

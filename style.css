@@ -51,9 +51,6 @@ body {
   margin: 0;
   font-family: var(--edrys-mono);
 }
-.settings details {
-  margin-top: 8px;
-}
 .settings p {
   margin: 4px 0;
 }

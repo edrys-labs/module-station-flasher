@@ -12,11 +12,11 @@ The station needs only Chrome or Edge and a board on USB. It doesn't need Docker
 
 Supported boards: Arduino Uno, Arduino Nano, Arduino Nano with the old bootloader (most clones), Arduino Mega
 2560, classic ESP32 devkits (with a CH340 or CP2102 USB chip), Arduino Nano ESP32 (also on the Arduino Alvik).
-With MicroPython: Calliope mini 1.x/2.x, Calliope mini 3 (not tested on a real board yet), Raspberry Pi Pico, and other boards running MicroPython (an ESP32, for
-example). Boards the module recognises by their USB id but can't flash (Leonardo, Micro, Nano Every, Uno R4, RP2040
-boards without MicroPython) are named at the station and in the room; their serial monitor still works. If an
-Uno, a Mega, a Nano ESP32, a Calliope mini or a Pico is connected while the class is set to another board, the
-station says so.
+With MicroPython: Calliope mini 1.x/2.x, Calliope mini 3 (not tested on a real board yet), Raspberry Pi Pico, and
+other boards running MicroPython (an ESP32, for example). Boards the module recognises by their USB id but can't
+flash (Leonardo, Micro, Nano Every, Uno R4, RP2040 boards without MicroPython) are named at the station and in
+the room; their serial monitor still works. If an Uno, a Mega, a Nano ESP32, a Calliope mini or a Pico is
+connected while the class is set to another board, the station says so.
 
 A typical sketch flashes in about a second on AVR boards. Big programs take longer, as with the Arduino IDE:
 150 KB on a Mega takes about 45 s. ESP32 boards get the whole flash layout the Arduino IDE writes (bootloader,
@@ -77,8 +77,8 @@ server: the station talks to MicroPython's REPL over the same serial port the mo
    when it ends, go to everyone in the room. Students can type to the program (`input()`), stop it with Ctrl-C in
    the terminal and try things at the prompt.
 
-The board's own `main.py` stays untouched, so the board keeps its start-up program. After a reset
-or a replug the board runs that program again, not the student's code; the student uploads again.
+The board's own `main.py` stays untouched, so the board keeps its start-up program. After a reset or a replug the
+board runs that program again, not the student's code; the student uploads again.
 
 In a project with several files (module-editor's multi-file mode), every file is copied under its own name and
 `main.py` runs (saved as `student.py`); without a `main.py`, the first `.py` file runs. File names may contain
@@ -159,8 +159,7 @@ reached and says so in its terminal and under **Settings**, so a problem shows b
 station sees this; MicroPython boards skip it.
 
 Use one Station Flasher per station room: two entries would both take every upload. Only one program can use the
-board's port at a time: close the Arduino IDE's serial monitor and other tabs that
-use the board.
+board's port at a time: close the Arduino IDE's serial monitor and other tabs that use the board.
 
 If flashing fails with "the board did not answer", the `board` setting probably doesn't match the board. For a
 Nano, try the other Nano entry. A classic ESP32 devkit without an auto-reset circuit needs its BOOT button held
