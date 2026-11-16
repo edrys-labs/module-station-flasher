@@ -6,7 +6,7 @@
     <title>Station Flasher</title>
     <meta
       name="description"
-      content="Students upload Arduino code to the board at the station: the station compiles it on a compile server, flashes it over Web Serial and shows the board's serial output to everyone in the station room. No Docker needed at the station."
+      content="Students upload Arduino code to the board at the station (Uno, Nano, Mega, ESP32, Nano ESP32): the station compiles it on a compile server, flashes it over Web Serial and shows the board's serial output to everyone in the station room. No Docker needed at the station."
     />
     <meta name="show-in" content="station" />
     <meta name="icon" content="mdi-chip" />
@@ -16,14 +16,13 @@
         'stationConfig': {
           'board': {
             'type': 'select',
-            'options': ['Arduino Uno', 'Arduino Nano', 'Arduino Nano (old bootloader)', 'Arduino Mega 2560'],
+            'options': ['Arduino Uno', 'Arduino Nano', 'Arduino Nano (old bootloader)', 'Arduino Mega 2560', 'ESP32 (classic devkit)', 'Arduino Nano ESP32'],
             'default': 'Arduino Uno',
-            'hint': 'The board at the stations. Older Nanos and most clones need (old bootloader).'
+            'hint': 'The board at the stations. Older Nanos and most clones need (old bootloader). ESP32 devkits with a CH340 or CP2102 chip: ESP32 (classic devkit).'
           },
           'baud': {
             'type': 'number',
-            'default': 9600,
-            'hint': 'Baud rate of the serial monitor, as in Serial.begin() in the code of the students'
+            'hint': 'Baud rate of the serial monitor, as in Serial.begin() in the code of the students. Empty: 9600 on Arduino Uno, Nano and Mega, 115200 on ESP32 boards.'
           },
           'runCommand': {
             'type': 'string',
@@ -63,6 +62,10 @@
       <span id="station-controls" class="controls" hidden>
         <button id="settings-btn" aria-expanded="false" aria-controls="settings" title="Settings">
           <span class="oi" data-glyph="cog" aria-hidden="true"></span> Settings
+        </button>
+        <!-- Nano ESP32 only, once per station browser -->
+        <button id="allow-rom-btn" class="primary" hidden title="Lets this browser open the board's bootloader, which uploads go through">
+          <span class="oi" data-glyph="key" aria-hidden="true"></span> Allow bootloader port
         </button>
         <button id="connect-btn" class="primary">
           <span class="oi" data-glyph="link-intact" aria-hidden="true"></span> Connect board

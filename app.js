@@ -3,6 +3,7 @@ import { Stk500, SignatureError, VerifyError, toHex } from './lib/stk500.js'
 import { Stk500v2 } from './lib/stk500v2.js'
 import { parseIntelHex } from './lib/intel-hex.js'
 import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
+import { loadEsptool, touch1200, waitForPort, flashImages, leaveBootloader, ChipMismatchError } from './lib/esp32.js'
 // timers that keep their pace while the station tab is in the background
 import { after, sleep } from './lib/timers.js'
 
@@ -19,12 +20,14 @@ const STATUS = 'station-flasher.status'
 // code = the sketch, or JSON {file: {name: content}} in multi-file mode.
 const DEFAULT_RUN_COMMAND = 'execute'
 const DEFAULT_BAUD = 9600
+const DEFAULT_ESP32_BAUD = 115200
 // The public compile server's address goes here once it is deployed; until
 // then a server on the station computer (edrys-compile-server).
 const DEFAULT_SERVER = 'http://localhost:8080'
 
 const ATMEGA328P = [0x1e, 0x95, 0x0f]
-// protocol: stk500v1 (optiboot, ATmegaBOOT) or stk500v2 (the Mega's stk500boot)
+// protocol: stk500v1 (optiboot, ATmegaBOOT), stk500v2 (the Mega's stk500boot)
+// or esptool (ESP32, lib/esp32.js; `chip` as the compile server names it)
 const BOARDS = {
   uno: {
     name: 'Arduino Uno',
@@ -71,7 +74,30 @@ const BOARDS = {
     // 100–800 ms after the reset.
     bootDelay: 200,
   },
+  // USB-serial chip (CH340, CP2102): esptool-js resets it into the
+  // bootloader with DTR/RTS, on the same port
+  esp32: {
+    name: 'ESP32 (classic devkit)',
+    fqbn: 'esp32:esp32:esp32',
+    protocol: 'esptool',
+    chip: 'esp32',
+  },
+  // Native USB: the sketch reboots into the ROM bootloader when its port is
+  // opened at 1200 baud; the bootloader is another USB device (303a:1001)
+  'nano-esp32': {
+    name: 'Arduino Nano ESP32',
+    fqbn: 'esp32:esp32:nano_nora',
+    protocol: 'esptool',
+    chip: 'esp32s3',
+    nativeUsb: true,
+  },
 }
+// USB ids of the Nano ESP32: its sketch, and its ROM bootloader
+const NANO_ESP32_USB = { vendor: 0x2341, product: 0x0070 }
+const ESP32_ROM_USB = { vendor: 0x303a, product: 0x1001 }
+// how long the board may take to come back as the other USB device
+const ROM_WAIT_MS = 4000
+const SKETCH_WAIT_MS = 8000
 // what a lab author may write for `board`
 const BOARD_NAMES = {
   'arduino uno': 'uno',
@@ -88,6 +114,15 @@ const BOARD_NAMES = {
   mega: 'mega',
   mega2560: 'mega',
   'arduino:avr:mega': 'mega',
+  'esp32 (classic devkit)': 'esp32',
+  esp32: 'esp32',
+  'esp32 devkit': 'esp32',
+  'esp32:esp32:esp32': 'esp32',
+  'arduino nano esp32': 'nano-esp32',
+  'nano esp32': 'nano-esp32',
+  'nano-esp32': 'nano-esp32',
+  'esp32:esp32:nano_nora': 'nano-esp32',
+  'arduino:esp32:nano_nora': 'nano-esp32',
 }
 const CHIPS = {
   '1e950f': 'ATmega328P (Uno, Nano)',
@@ -199,9 +234,12 @@ function configuredBoard() {
   return { board: BOARDS[key] }
 }
 
+// empty: 9600 on AVR boards, 115200 on ESP32 (what nearly all ESP32 examples
+// use, and the speed of the chip's own boot messages)
 function monitorBaud() {
   const baud = parseInt(setting('baud'))
-  return baud > 0 ? baud : DEFAULT_BAUD
+  if (baud > 0) return baud
+  return configuredBoard().board?.protocol === 'esptool' ? DEFAULT_ESP32_BAUD : DEFAULT_BAUD
 }
 
 function runCommand() {
@@ -277,7 +315,6 @@ function say(text, user) {
 // Boards the flasher can't flash, by USB id; their serial monitor still
 // works. Unknown ids (clones with CH340 or FTDI chips) are tried anyway.
 const UNSUPPORTED_USB = {
-  '2341:0070': 'Arduino Nano ESP32',
   '2341:0036': 'Arduino Leonardo',
   '2341:8036': 'Arduino Leonardo',
   '2341:0037': 'Arduino Micro',
@@ -288,12 +325,13 @@ const UNSUPPORTED_USB = {
 }
 const UNSUPPORTED_VENDORS = {
   0x2e8a: 'Raspberry Pi board (RP2040)',
-  0x303a: 'Espressif board (ESP32)',
 }
 
-// Supported boards that can be told apart by their USB id. Nanos and clones
-// use generic USB chips (FTDI, CH340), so they aren't listed.
+// Supported boards that can be told apart by their USB id. Nanos, clones and
+// classic ESP32 devkits use generic USB chips (FTDI, CH340, CP2102), so they
+// aren't listed.
 const SUPPORTED_USB = {
+  '2341:0070': 'nano-esp32',
   '2341:0001': 'uno',
   '2341:0043': 'uno',
   '2341:0243': 'uno',
@@ -369,8 +407,20 @@ function flushOutput() {
   pending = ''
 }
 
+const isUsb = (p, { vendor, product }) => {
+  const info = p?.getInfo?.() || {}
+  return info.usbVendorId === vendor && info.usbProductId === product
+}
+
 async function startMonitor() {
   await port.open({ baudRate: monitorBaud() })
+  const { board } = configuredBoard()
+  if (board?.protocol === 'esptool') {
+    // Native USB: the Arduino core only sends Serial output while DTR is on.
+    // USB-serial chip: DTR/RTS drive EN and IO0; equal lines = run.
+    const native = board.nativeUsb || isUsb(port, NANO_ESP32_USB)
+    await port.setSignals({ dataTerminalReady: native, requestToSend: false }).catch(() => {})
+  }
   transport = new SerialTransport(port, {
     onError: (error) => say(`\n${DIM}[serial error: ${error.message}]${RESET}\n`),
   })
@@ -387,6 +437,23 @@ async function stopMonitor() {
   }
 }
 
+// While a Nano ESP32 switches between its sketch and its bootloader (two USB
+// devices), its port disappears and comes back on purpose.
+let switchingUsb = false
+const watched = new WeakSet()
+
+function watchDisconnect(selected) {
+  if (watched.has(selected)) return
+  watched.add(selected)
+  selected.addEventListener('disconnect', () => {
+    if (port !== selected || switchingUsb) return
+    port = transport = null
+    setButtons()
+    publish(boardStatus())
+    say(`\n${RED}[board disconnected]${RESET}\n`)
+  })
+}
+
 async function connectPort(selected) {
   if (port) return
   try {
@@ -399,12 +466,7 @@ async function connectPort(selected) {
     publish(boardStatus())
     return
   }
-  selected.addEventListener('disconnect', () => {
-    if (port !== selected) return
-    port = transport = null
-    publish(boardStatus())
-    say(`\n${RED}[board disconnected]${RESET}\n`)
-  })
+  watchDisconnect(selected)
   setButtons()
   publish(boardStatus())
   const detected = unsupportedBoard()
@@ -419,6 +481,9 @@ async function connectPort(selected) {
         `${RED}[the station's board looks like an ${looksLike.name}, but the class is set to ${configured.name}. ` +
           `Uploads will fail until board is set right in the module's station settings.]${RESET}\n`
       )
+    }
+    if (needsRomPermission()) {
+      term.writeln(`\r\n${RED}[once: click "Allow bootloader port" and choose the board in the list, so uploads can reach its bootloader]${RESET}`)
     }
   }
 }
@@ -435,6 +500,14 @@ async function disconnectPort() {
 function setButtons() {
   document.getElementById('connect-btn').hidden = !!port
   document.getElementById('disconnect-btn').hidden = !port
+  document.getElementById('allow-rom-btn').hidden = !needsRomPermission()
+}
+
+// A Nano ESP32 is flashed through its ROM bootloader, another USB device:
+// Chrome needs one click at the station before the module may open it.
+function needsRomPermission() {
+  const { board } = configuredBoard()
+  return !!port && !!board?.nativeUsb && !Edrys.getItem('romPortAllowed') && !isUsb(port, ESP32_ROM_USB)
 }
 
 async function serialWrite(text, from) {
@@ -550,10 +623,17 @@ async function compile(board, { files, main }, onPosition) {
     else if (job.status === 'compiling') onPosition(null)
     else if (job.status === 'error') throw new CompileError(job.log || '')
     else if (job.status === 'done') {
-      if (job.artifact?.type !== 'hex' || typeof job.artifact.data !== 'string') {
-        throw new Error('compile server sent no hex file')
-      }
-      return { hex: job.artifact.data, log: job.log || '' }
+      const artifact = job.artifact
+      const want = board.protocol === 'esptool' ? 'esp32' : 'hex'
+      const valid =
+        want === 'hex'
+          ? artifact?.type === 'hex' && typeof artifact.data === 'string'
+          : artifact?.type === 'esp32' &&
+            Array.isArray(artifact.images) &&
+            artifact.images.length > 0 &&
+            artifact.images.every((i) => Number.isInteger(i?.offset) && i.offset >= 0 && typeof i.data === 'string')
+      if (!valid) throw new Error(`compile server sent no ${want === 'hex' ? 'hex file' : 'ESP32 images'}`)
+      return { artifact, hex: artifact.data, log: job.log || '' }
     }
   }
 }
@@ -636,6 +716,10 @@ async function runJob({ user, code }) {
     say(`\n${RED}[${unsupportedText(detected)}. ${name}'s code was not uploaded.]${RESET}\n`)
     return
   }
+  if (needsRomPermission()) {
+    say(`\n${RED}[${name}'s code was not uploaded: ${ROM_NOT_ALLOWED}]${RESET}\n`)
+    return
+  }
 
   let request
   try {
@@ -661,6 +745,8 @@ async function runJob({ user, code }) {
     return
   }
   if (result.log.trim()) say(`${DIM}${plain(result.log)}${RESET}\n`)
+
+  if (board.protocol === 'esptool') return runEsp32(board, result.artifact, name)
 
   let program
   try {
@@ -693,6 +779,150 @@ async function runJob({ user, code }) {
   }
   say(`${DIM}[uploaded ${name}'s code, the board runs it now]${RESET}\n`)
   publish(boardStatus())
+}
+
+// ---------------------------------------------------------------------
+// ESP32
+
+class StationError extends Error {}
+
+async function runEsp32(board, artifact, name) {
+  if (artifact.chip !== board.chip) {
+    say(`${RED}[the compile server built the program for ${plain(artifact.chip, 40)}, the ${board.name} has an ${board.chip}]${RESET}\n`)
+    publish({ ...boardStatus(), phase: 'error', message: 'Bad program from the server' })
+    return
+  }
+  if (!port) {
+    say(`\n${RED}[the board was unplugged, ${name}'s code was not uploaded]${RESET}\n`)
+    return
+  }
+  const bytes = artifact.images.reduce((n, i) => n + Math.floor((i.data.length * 3) / 4), 0)
+  say(`${DIM}[flashing ${artifact.images.length} images, about ${Math.round(bytes / 1024)} KB…]${RESET}\n`)
+  publish({ phase: 'flashing', position: null, percent: 0 })
+  try {
+    await flashEsp32(board, artifact, (value) => {
+      const percent = Math.floor(value / 5) * 5
+      if (percent !== status.percent) publish({ percent })
+    })
+  } catch (error) {
+    say(`${RED}[flashing failed: ${explainEsp32Error(error, board)}]${RESET}\n`)
+    publish({ ...boardStatus(), phase: port ? 'error' : 'off', message: port ? 'Flashing failed' : null })
+    return
+  }
+  say(`${DIM}[uploaded ${name}'s code, the board runs it now]${RESET}\n`)
+  publish(boardStatus())
+}
+
+const ROM_NOT_ALLOWED =
+  'the station has not allowed the board\'s bootloader port yet: click "Allow bootloader port" at the station once, then upload again'
+
+async function flashEsp32(board, artifact, onProgress) {
+  const p = port
+  // Nano ESP32 running a sketch: it must reboot into its ROM bootloader,
+  // which the station can only open once it was allowed
+  const viaRom = board.nativeUsb && !isUsb(p, ESP32_ROM_USB)
+  if (viaRom && !Edrys.getItem('romPortAllowed')) throw new StationError(ROM_NOT_ALLOWED)
+
+  flashing = true
+  // the Nano ESP32 leaves as one USB device and comes back as the other
+  if (board.nativeUsb) switchingUsb = true
+  await stopMonitor()
+  try {
+    let target = p
+    if (viaRom) {
+      await touch1200(p)
+      target = await waitForPort(ESP32_ROM_USB, ROM_WAIT_MS)
+      if (!target) {
+        throw new StationError(
+          'the board did not switch to its bootloader. If it runs MicroPython (e.g. an Alvik), double-tap its reset button, then upload again. ' +
+            'If "Allow bootloader port" was clicked in another browser, click it here too.'
+        )
+      }
+    }
+    await flashImages(target, artifact, onProgress)
+  } finally {
+    flashing = false
+    await reconnectBoard(board, p)
+  }
+}
+
+/**
+ * After a flash or the bootloader setup: reopen the monitor. A Nano ESP32
+ * comes back as its sketch's USB device, maybe as a new port object.
+ */
+async function reconnectBoard(board, previous) {
+  try {
+    if (board.nativeUsb && switchingUsb) {
+      const back = await waitForPort(NANO_ESP32_USB, SKETCH_WAIT_MS)
+      if (!back) {
+        port = transport = null
+        say(`\n${RED}[the board did not come back with its program; press its reset button or plug it in again]${RESET}\n`)
+        return
+      }
+      port = back
+      watchDisconnect(back)
+    } else if (port !== previous || previous.connected === false) {
+      return
+    }
+    try {
+      await startMonitor()
+    } catch (error) {
+      say(`\n${RED}[could not reopen the serial monitor: ${error.message}]${RESET}\n`)
+    }
+  } finally {
+    switchingUsb = false
+    setButtons()
+  }
+}
+
+function explainEsp32Error(error, board) {
+  if (!port) return 'the board was unplugged'
+  if (error instanceof StationError) return error.message
+  if (error instanceof ChipMismatchError) {
+    return `${error.message}. Check board in the station settings (it is set to ${board.name}).`
+  }
+  if (/failed to connect|timeout|timed out/i.test(error.message)) {
+    return board.nativeUsb
+      ? `the board did not answer (${error.message}). Press its reset button and upload again.`
+      : `the board did not answer (${error.message}). Some boards need the BOOT button held while the upload starts.`
+  }
+  return error.message
+}
+
+// The one click Chrome needs before the module may open the Nano ESP32's ROM
+// bootloader: reboot into it, let the station pick it, start the sketch again.
+async function allowRomPort() {
+  const { board } = configuredBoard()
+  if (!port || busy || !board?.nativeUsb) return
+  busy = true
+  flashing = true
+  switchingUsb = true
+  const p = port
+  document.getElementById('allow-rom-btn').disabled = true
+  await stopMonitor()
+  let rom = null
+  try {
+    await touch1200(p)
+    // the chooser lists the bootloader as soon as the board has switched
+    rom = await navigator.serial.requestPort({
+      filters: [{ usbVendorId: ESP32_ROM_USB.vendor, usbProductId: ESP32_ROM_USB.product }],
+    })
+    Edrys.setItem('romPortAllowed', '1')
+    await leaveBootloader(rom)
+    say(`\n${DIM}[bootloader port allowed: uploads to the Nano ESP32 work from now on]${RESET}\n`)
+  } catch (error) {
+    say(
+      `\n${RED}[${rom ? `could not start the program again: ${error.message.replace(/\.+$/, '')}` : 'no bootloader port chosen'}. ` +
+        `If the board stays silent, press its reset button.]${RESET}\n`
+    )
+  } finally {
+    flashing = false
+    document.getElementById('allow-rom-btn').disabled = false
+    await reconnectBoard(board, p)
+    busy = false
+    publish(boardStatus())
+    pump()
+  }
 }
 
 // One flash at a time; a user's newer code replaces their waiting one and
@@ -734,8 +964,13 @@ async function startStation() {
     return
   }
 
-  const { error } = configuredBoard()
+  const { board, error } = configuredBoard()
   if (error) term.writeln(`\r\n${RED}[${error}]${RESET}`)
+  if (board?.protocol === 'esptool') {
+    // early, so a blocked CDN shows before the first upload
+    loadEsptool().catch((e) => term.writeln(`\r\n${RED}[${e.message}: ESP32 uploads won't work]${RESET}`))
+  }
+  document.getElementById('allow-rom-btn').addEventListener('click', allowRomPort)
 
   document.getElementById('connect-btn').addEventListener('click', async () => {
     try {
@@ -748,9 +983,11 @@ async function startStation() {
 
   // a port granted once is reopened without a click, after a reload or replug
   navigator.serial.addEventListener?.('connect', (event) => {
-    if (!port) connectPort(event.target)
+    if (!port && !switchingUsb) connectPort(event.target)
   })
-  const [granted] = await navigator.serial.getPorts()
+  const ports = await navigator.serial.getPorts()
+  // the board's sketch rather than its bootloader, if both were granted
+  const granted = ports.find((p) => !isUsb(p, ESP32_ROM_USB)) || ports[0]
   if (granted) await connectPort(granted)
   else term.writeln('\r\nConnect the board with USB and click "Connect board".')
 }
