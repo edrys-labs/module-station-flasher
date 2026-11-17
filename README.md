@@ -28,22 +28,21 @@ Add the module next to an editor in the station's room:
 
 ```yaml
 modules:
-  - url: https://edrys-labs.github.io/module-editor/
-    name: Code
+  - url: https://edrys-labs.github.io/module-monaco-editor/
     config:
       language: cpp
       runCommand: execute
     showInCustom: station
   - url: https://edrys-labs.github.io/module-station-flasher/
-    name: Arduino
     stationConfig:
       board: Arduino Uno
       baud: 9600
+      runCommand: execute
     showInCustom: station
 ```
 
 For a MicroPython board, set the editor's `language` to `python` and `board`, for example, to
-`Calliope mini 1.x/2.x (MicroPython)`; `baud`, `server` and `token` aren't needed.
+`Calliope mini 1.x/2.x (MicroPython)`; `baud`, `server` and `token` are optional.
 
 Use one Station Flasher per station room: two entries would both take every upload.
 
@@ -59,15 +58,11 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 | `server` | `http://localhost:8080` | address of the compile server |
 | `token` | none | only if the compile server requires a token |
 
-**The token is not secret from the class.** Every config of a module reaches the browser of every participant,
-so anyone in the class can read it in the devtools. Give each class its own token, so a leaked one can be revoked
-without affecting others.
-
 ## At the station
 
 1. Open the station link in Chrome or Edge, plug in the board, click **Connect board** and pick its port. Do this
    once: after a reload or replug the station reconnects by itself.
-2. Leave the window open; the tab may stay in the background. Students enter the station's room and upload code.
+2. Leave the window open. Students enter the station's room and upload code.
 
 **Settings** shows whether the compile server can be reached and can override its address for that station only.
 
