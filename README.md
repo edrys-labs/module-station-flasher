@@ -6,7 +6,8 @@ can type to the board.
 
 ![A student's view: a compile error, then an upload to the Uno and the program's output](screenshot.png)
 
-The station needs only Chrome or Edge and a board on USB. It doesn't need Docker or the Arduino IDE.
+The station needs only a browser with Web Serial (Chrome, Edge or Firefox 151+) and a board on USB. It doesn't
+need Docker or the Arduino IDE. A Nano ESP32 needs Chrome or Edge.
 
 - **Arduino code** is compiled on a compile server (edrys-compile-server); the station flashes the result over
   Web Serial.
@@ -64,12 +65,17 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
    once: after a reload or replug the station reconnects by itself.
 2. Leave the window open. Students enter the station's room and upload code.
 
+Firefox (151+) works too, except for the Nano ESP32. The first time, it asks you to install a small add-on that
+allows serial ports for the site. It forgets the port on every reload: click **Connect board** again after one.
+
 **Settings** shows whether the compile server can be reached and can override its address for that station only.
 
 Only one program can use the board's port at a time: close the Arduino IDE's serial monitor and other tabs that
 use the board.
 
 ### Arduino Nano ESP32
+
+Needs Chrome or Edge at the station: Firefox can't tell the board's two USB devices apart, so uploads fail there.
 
 Uploads go through the board's bootloader, which is another USB device. Click **Allow bootloader port** once and
 pick the board in the list that opens. A Nano ESP32 that runs MicroPython (as the Alvik ships) needs a double-tap
@@ -117,7 +123,7 @@ Limits:
 | Listens to | `execute` (or `runCommand`) from any module in the room: the code as a string, or `JSON.stringify({file: {name: content}})` with several files, as module-editor sends them |
 | Messages | `station-flasher.output` (station → room: terminal text), `station-flasher.input` (room → station: keystrokes) |
 | State | `station-flasher.status`: `{phase, board, baud, user, position, percent, message, queue}`, written by the station |
-| Browsers | station: Chrome, Edge (Web Serial); everyone else: any browser |
+| Browsers | station: Chrome, Edge, Firefox 151+ (Web Serial; Nano ESP32: Chrome, Edge only); everyone else: any browser |
 
 The station flashes one upload at a time. Each student has at most one upload waiting; newer code replaces it
 and keeps its place.

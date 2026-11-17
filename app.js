@@ -1121,7 +1121,7 @@ async function startStation() {
   setupSettings()
 
   if (!('serial' in navigator)) {
-    say(`${RED}[this station's browser has no Web Serial: open the station in Chrome or Edge]${RESET}\n`)
+    say(`${RED}[this station's browser has no Web Serial: open the station in Chrome, Edge or Firefox]${RESET}\n`)
     document.getElementById('connect-btn').disabled = true
     return
   }
