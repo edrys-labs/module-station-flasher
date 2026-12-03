@@ -7,6 +7,7 @@ import { loadEsptool, isUsb, touch1200, waitForPort, flashImages, leaveBootloade
 import { RawRepl, PythonError, NoReplError, SlowBootError } from './lib/micropython.js'
 // timers that keep their pace while the station tab is in the background
 import { after, sleep } from './lib/timers.js'
+import { t, translatePage } from './i18n.js'
 
 // ---------------------------------------------------------------------
 // Contract
@@ -192,8 +193,6 @@ const MAX_CODE = 250_000 // the server takes 256 KB per request
 const MAX_LOG = 8000
 const OUTPUT_FLUSH_MS = 50
 
-// the other phases get their text in renderStatus
-const STATUS_TEXT = { off: 'No board connected', ready: 'Running', error: 'Error' }
 // status -> pill colour (edrys-module.css)
 const PILL = { off: '', ready: 'ok', compiling: 'warn', flashing: 'warn', uploading: 'warn', error: 'error' }
 
@@ -304,9 +303,11 @@ function nameOf(user) {
   return u?.username || u?.displayName || 'someone'
 }
 
-// for this viewer's own screen
-function whose(user) {
-  return user === Edrys.username ? 'your' : `${nameOf(user)}'s`
+// for this viewer's own screen: the key's "Yours" or "Of" text, e.g. compilingYours
+function whose(key, user) {
+  if (user === Edrys.username) return t(key + 'Yours')
+  const u = Edrys.liveClass.users[user]
+  return t(key + 'Of', { name: u?.username || u?.displayName || t('someone') })
 }
 
 function renderStatus() {
@@ -315,19 +316,21 @@ function renderStatus() {
   const queue = document.getElementById('queue')
   if (!status) {
     badge.className = 'edrys-pill'
-    badge.textContent = 'Waiting for the station…'
+    badge.textContent = t('waitingStation')
     queue.textContent = ''
     return
   }
 
-  let text = STATUS_TEXT[status.phase] || status.phase
-  if (status.phase === 'ready') text += ` · ${status.board} · ${status.baud} baud`
+  // the other phases get their text below
+  let text = ['off', 'ready', 'error'].includes(status.phase) ? t(status.phase) : status.phase
+  if (status.phase === 'ready') text += ' · ' + t('readyInfo', { board: status.board, baud: status.baud })
   if (status.phase === 'compiling') {
-    text = `Compiling ${whose(status.user)} code`
-    if (status.position) text += ` · server queue #${status.position}`
+    text = whose('compiling', status.user)
+    if (status.position) text += ' · ' + t('serverQueue', { n: status.position })
   }
-  if (status.phase === 'flashing') text = `Flashing ${whose(status.user)} code · ${status.percent || 0} %`
-  if (status.phase === 'uploading') text = `Uploading ${whose(status.user)} code · ${status.percent || 0} %`
+  if (status.phase === 'flashing') text = `${whose('flashing', status.user)} · ${status.percent || 0} %`
+  if (status.phase === 'uploading') text = `${whose('uploading', status.user)} · ${status.percent || 0} %`
+  // written by the station for the whole room, so it stays as sent
   if (status.phase === 'error') text = status.message || text
   badge.className = ('edrys-pill ' + (PILL[status.phase] || '')).trim()
   badge.textContent = text
@@ -337,8 +340,8 @@ function renderStatus() {
   queue.textContent = !waiting.length
     ? ''
     : mine >= 0
-      ? `Your code is #${mine + 1} in line`
-      : `${waiting.length} waiting`
+      ? t('queueMine', { n: mine + 1 })
+      : t('queueWaiting', { n: waiting.length })
 }
 
 // ---------------------------------------------------------------------
@@ -540,7 +543,7 @@ async function connectPort(selected) {
       )
     }
     if (needsRomPermission()) {
-      term.writeln(`\r\n${RED}[once: click "Allow bootloader port" and choose the board in the list, so uploads can reach its bootloader]${RESET}`)
+      term.writeln(`\r\n${RED}${t('romOnce', { button: t('allowRom') })}${RESET}`)
     }
   }
 }
@@ -1140,7 +1143,7 @@ async function startStation() {
     try {
       await connectPort(await navigator.serial.requestPort())
     } catch (error) {
-      term.writeln(`\r\n[no port chosen: ${error.message}]`)
+      term.writeln(`\r\n${t('noPort', { error: error.message })}`)
     }
   })
   document.getElementById('disconnect-btn').addEventListener('click', disconnectPort)
@@ -1153,7 +1156,12 @@ async function startStation() {
   // the board's sketch rather than its bootloader, if both were granted
   const granted = ports.find((p) => !isUsb(p, ESP32_ROM_USB)) || ports[0]
   if (granted) await connectPort(granted)
-  else term.writeln('\r\nConnect the board with USB and click "Connect board".')
+  else term.writeln('\r\n' + t('connectHint', { button: t('connect') }))
+}
+
+function drawBoardInfo() {
+  const { board, error } = configuredBoard()
+  document.getElementById('board-info').textContent = board ? t('boardInfo', { board: board.name, baud: monitorBaud() }) : error
 }
 
 function setupSettings() {
@@ -1162,9 +1170,7 @@ function setupSettings() {
   const server = document.getElementById('server')
   const { board, error } = configuredBoard()
 
-  document.getElementById('board-info').textContent = board
-    ? `Board: ${board.name}, serial monitor ${monitorBaud()} baud (set by the teacher in the module's station settings).`
-    : error
+  drawBoardInfo()
   server.value = Edrys.getItem('server') || ''
   server.placeholder = classServer()
 
@@ -1181,6 +1187,13 @@ function setupSettings() {
   })
 }
 
+// the last check's text key and address, drawn again when the language changes
+let serverCheck = null
+
+function drawServerCheck() {
+  document.getElementById('server-check').textContent = serverCheck ? t(serverCheck.key, { server: serverCheck.server }) : ''
+}
+
 // Station only: is the compile server reachable? (GET /health; a server that
 // refuses this page sends no CORS headers, which also reads as "not reachable")
 async function checkServer() {
@@ -1188,11 +1201,13 @@ async function checkServer() {
   const { board } = configuredBoard()
   // MicroPython boards need no compile server
   if (!board || board.protocol === 'micropython') {
-    info.textContent = ''
+    serverCheck = null
+    drawServerCheck()
     return
   }
   const server = serverUrl()
-  info.textContent = `Checking the compile server at ${server}…`
+  serverCheck = { key: 'checking', server }
+  drawServerCheck()
   let ok = false
   try {
     const response = await fetch(`${server}/health`, { cache: 'no-store' })
@@ -1200,12 +1215,10 @@ async function checkServer() {
   } catch {}
   // the address was changed again meanwhile: that check reports
   if (serverUrl() !== server) return
-  const text = ok
-    ? `Compile server reachable at ${server}`
-    : `Compile server not reachable at ${server}. Is the address right, is the server running, and does it allow this page? Uploads won't work until it is reachable.`
-  info.textContent = text
+  serverCheck = { key: ok ? 'reachable' : 'unreachable', server }
+  drawServerCheck()
   info.classList.toggle('error', !ok)
-  term.writeln(`\r\n${ok ? DIM : RED}[${text}]${RESET}`)
+  term.writeln(`\r\n${ok ? DIM : RED}[${t(serverCheck.key, { server })}]${RESET}`)
 }
 
 // ---------------------------------------------------------------------
@@ -1230,5 +1243,19 @@ Edrys.onReady(() => {
   renderStatus()
 
   if (Edrys.role === 'station') startStation()
-  else term.writeln('Upload code with the editor. The board\'s serial output appears here; type here to send to it.')
+  else term.writeln(t('intro'))
+})
+
+// Text already in the terminal stays as written
+Edrys.onLanguage?.(() => {
+  translatePage()
+  if (!Edrys.ready) {
+    document.getElementById('badge').textContent = t('loading')
+    return
+  }
+  renderStatus()
+  if (Edrys.role === 'station') {
+    drawBoardInfo()
+    drawServerCheck()
+  }
 })
