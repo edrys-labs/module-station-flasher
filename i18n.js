@@ -36,6 +36,9 @@ const TEXTS = {
     romOnce: '[once: click "{button}" and choose the board in the list, so uploads can reach its bootloader]',
     noPort: '[no port chosen: {error}]',
     notAllowed: "you may not upload code or type to this board; your teacher can allow it in the module's station settings",
+    compilerLoading: 'Loading the compiler…',
+    compilerReady: 'Compiler ready ({s} s); it stays loaded for the next uploads',
+    compilerFailed: "The compiler could not be loaded: {error}. Uploads won't work.",
   },
   de: {
     loading: 'Wird geladen…',
@@ -70,6 +73,9 @@ const TEXTS = {
     romOnce: '[einmalig: klicke auf „{button}“ und wähle das Board in der Liste, damit Uploads seinen Bootloader erreichen]',
     noPort: '[kein Port gewählt: {error}]',
     notAllowed: "du darfst keinen Code auf dieses Board hochladen oder an es tippen; deine Lehrkraft kann das in den Stationseinstellungen des Moduls erlauben",
+    compilerLoading: 'Compiler wird geladen…',
+    compilerReady: 'Compiler bereit ({s} s); er bleibt für die nächsten Uploads geladen',
+    compilerFailed: 'Der Compiler konnte nicht geladen werden: {error}. Uploads funktionieren nicht.',
   },
   uk: {
     loading: 'Завантаження…',
@@ -104,6 +110,9 @@ const TEXTS = {
     romOnce: '[один раз: натисніть «{button}» і виберіть плату в списку, щоб прошивка могла дістатися її завантажувача]',
     noPort: '[порт не вибрано: {error}]',
     notAllowed: "вам не дозволено завантажувати код на цю плату чи вводити на неї текст; викладач може дозволити це в налаштуваннях станції модуля",
+    compilerLoading: 'Завантаження компілятора…',
+    compilerReady: 'Компілятор готовий ({s} с); він лишається завантаженим для наступних завантажень коду',
+    compilerFailed: 'Не вдалося завантажити компілятор: {error}. Завантаження коду не працюватиме.',
   },
   ar: {
     loading: 'جارٍ التحميل…',
@@ -138,6 +147,9 @@ const TEXTS = {
     romOnce: '[مرة واحدة: انقر على «{button}» واختر اللوحة من القائمة، حتى تصل عمليات الرفع إلى محمّل الإقلاع]',
     noPort: '[لم يتم اختيار منفذ: {error}]',
     notAllowed: "غير مسموح لك برفع الشيفرة إلى هذه اللوحة أو الكتابة إليها؛ يمكن لمعلمك السماح بذلك في إعدادات المحطة للوحدة",
+    compilerLoading: 'جارٍ تحميل المترجم…',
+    compilerReady: 'المترجم جاهز ({s} ث)؛ ويبقى محمّلًا لعمليات الرفع التالية',
+    compilerFailed: 'تعذّر تحميل المترجم: {error}. لن تعمل عمليات الرفع.',
   },
   es: {
     loading: 'Cargando…',
@@ -172,6 +184,9 @@ const TEXTS = {
     romOnce: '[una vez: haz clic en «{button}» y elige la placa en la lista, para que las subidas lleguen a su bootloader]',
     noPort: '[no se eligió ningún puerto: {error}]',
     notAllowed: "no puedes subir código ni escribir a esta placa; tu docente puede permitirlo en los ajustes de estación del módulo",
+    compilerLoading: 'Cargando el compilador…',
+    compilerReady: 'Compilador listo ({s} s); queda cargado para las próximas subidas',
+    compilerFailed: 'No se pudo cargar el compilador: {error}. Las subidas no funcionarán.',
   },
 }
 

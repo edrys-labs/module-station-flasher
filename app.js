@@ -35,11 +35,13 @@ const ATMEGA328P = [0x1e, 0x95, 0x0f]
 // protocol: stk500v1 (optiboot, ATmegaBOOT), stk500v2 (the Mega's stk500boot),
 // esptool (ESP32, lib/esp32.js; `chip` as the compile server names it) or
 // micropython (no compile server: .py files over the raw REPL, lib/micropython.js;
-// `chunkSize` bytes of a file per command)
+// `chunkSize` bytes of a file per command). `compiler`: the board in the browser
+// compiler (avr-gcc-wasm); boards without it compile on the compile server.
 const BOARDS = {
   uno: {
     name: 'Arduino Uno',
     fqbn: 'arduino:avr:uno',
+    compiler: 'uno',
     protocol: 'stk500v1',
     uploadBaud: 115200,
     signature: ATMEGA328P,
@@ -49,6 +51,7 @@ const BOARDS = {
   nano: {
     name: 'Arduino Nano',
     fqbn: 'arduino:avr:nano',
+    compiler: 'nano',
     protocol: 'stk500v1',
     uploadBaud: 115200,
     signature: ATMEGA328P,
@@ -60,6 +63,7 @@ const BOARDS = {
   'nano-old': {
     name: 'Arduino Nano (old bootloader)',
     fqbn: 'arduino:avr:nano',
+    compiler: 'nano',
     protocol: 'stk500v1',
     uploadBaud: 57600,
     signature: ATMEGA328P,
@@ -69,6 +73,7 @@ const BOARDS = {
   mega: {
     name: 'Arduino Mega 2560',
     fqbn: 'arduino:avr:mega',
+    compiler: 'mega',
     protocol: 'stk500v2',
     uploadBaud: 115200,
     signature: [0x1e, 0x98, 0x01],
@@ -316,6 +321,16 @@ function monitorBaud() {
 function runCommand() {
   const value = setting('runCommand')
   return typeof value === 'string' && value.trim() ? value.trim() : DEFAULT_RUN_COMMAND
+}
+
+// AVR boards compile in the station's browser unless `compiler` is "server";
+// ESP32 boards always on the compile server, MicroPython boards need none
+function inBrowser(board) {
+  return !!board?.compiler && String(setting('compiler') || '').trim().toLowerCase() !== 'server'
+}
+
+function usesServer(board) {
+  return !!board && board.protocol !== 'micropython' && !inBrowser(board)
 }
 
 // ---------------------------------------------------------------------
@@ -674,7 +689,80 @@ async function readJson(response) {
   }
 }
 
-async function compile(board, { files, main }, onPosition) {
+// { artifact, log } or a CompileError, from whichever compiler the board uses
+function compile(board, request, onPosition) {
+  return inBrowser(board) ? compileInBrowser(board, request) : compileOnServer(board, request, onPosition)
+}
+
+// The browser compiler (Arduino's avr-gcc as wasm, built and published by avr-gcc-wasm) runs in a
+// worker, so the station's page stays responsive. Loaded once; later builds reuse it.
+// stationConfig compilerUrl replaces it (a local build, a copy on the school's own server).
+const COMPILER_URL = 'https://edrys-labs.github.io/avr-gcc-wasm/v1/compiler.js'
+// as edrys-compile-server's JOB_TIMEOUT_S: uploads wait in one line, a stuck compile would block it
+const BROWSER_COMPILE_TIMEOUT_MS = 120_000
+let worker = null
+let nextJob = 0
+const jobs = new Map() // id -> { resolve, reject }
+
+function compilerWorker() {
+  if (worker) return worker
+  const compiler = new URL(setting('compilerUrl') || COMPILER_URL, location.href).href
+  const script = new URL(`./compile-worker.js?compiler=${encodeURIComponent(compiler)}`, import.meta.url)
+  worker = new Worker(script, { type: 'module' })
+  worker.onmessage = ({ data }) => {
+    const job = jobs.get(data.id)
+    jobs.delete(data.id)
+    if (!job) return
+    if (data.ok) job.resolve(data)
+    else if (data.log !== undefined) job.reject(new CompileError(data.log))
+    else {
+      // not the sketch's fault (download failed, compiler crashed): the next job starts a fresh worker
+      job.reject(new Error(data.error))
+      stopWorker(data.error)
+    }
+  }
+  worker.onerror = (event) => stopWorker(`the compiler stopped: ${event.message || 'worker error'}`)
+  return worker
+}
+
+function stopWorker(reason) {
+  worker?.terminate()
+  worker = null
+  for (const job of jobs.values()) job.reject(new Error(reason))
+  jobs.clear()
+}
+
+function askCompiler(message, timeout) {
+  return new Promise((resolve, reject) => {
+    const id = ++nextJob
+    jobs.set(id, { resolve, reject })
+    compilerWorker().postMessage({ id, ...message })
+    if (timeout) {
+      after(timeout, () => {
+        if (jobs.has(id)) stopWorker(`the compiler took longer than ${timeout / 1000} s and was stopped`)
+      })
+    }
+  })
+}
+
+async function compileInBrowser(board, { files, main }) {
+  const result = await askCompiler({ type: 'compile', board: board.compiler, sketch: { files, main } }, BROWSER_COMPILE_TIMEOUT_MS)
+  return { artifact: { type: 'hex', data: result.hex }, log: result.log }
+}
+
+// at the station's start, so the first upload doesn't wait for the download
+async function preloadCompiler() {
+  const started = performance.now()
+  term.writeln(`\r\n${DIM}[${t('compilerLoading')}]${RESET}`)
+  try {
+    await askCompiler({ type: 'preload' })
+    term.writeln(`${DIM}[${t('compilerReady', { s: ((performance.now() - started) / 1000).toFixed(1) })}]${RESET}`)
+  } catch (error) {
+    term.writeln(`${RED}[${t('compilerFailed', { error: error.message })}]${RESET}`)
+  }
+}
+
+async function compileOnServer(board, { files, main }, onPosition) {
   const server = serverUrl()
   const unreachable = `compile server not reachable at ${server}. Is the address right (Settings), is the server running, and does it allow this page?`
   let response
@@ -823,7 +911,7 @@ async function runJob({ user, code }) {
       publish({ ...boardStatus(), phase: 'error', message: `Compile error in ${name}'s code` })
     } else {
       say(`${RED}[${plain(error.message, 500)}]${RESET}\n`)
-      publish({ ...boardStatus(), phase: 'error', message: 'Compile server problem' })
+      publish({ ...boardStatus(), phase: 'error', message: inBrowser(board) ? 'Compiler problem' : 'Compile server problem' })
     }
     return
   }
@@ -839,7 +927,7 @@ async function runJob({ user, code }) {
     }
   } catch (error) {
     say(`${RED}[${error.message}]${RESET}\n`)
-    publish({ ...boardStatus(), phase: 'error', message: 'Bad program from the server' })
+    publish({ ...boardStatus(), phase: 'error', message: 'Bad program from the compiler' })
     return
   }
   return flashAndReport(board, name, `${program.length} bytes`, explainFlashError, (onPercent) =>
@@ -1159,7 +1247,8 @@ async function startStation() {
     // early, so a blocked CDN shows before the first upload
     loadEsptool().catch((e) => term.writeln(`\r\n${RED}[${e.message}: ESP32 uploads won't work]${RESET}`))
   }
-  // early, so a server problem shows before the first upload
+  // early, so a compiler or server problem shows before the first upload
+  if (inBrowser(board)) preloadCompiler()
   checkServer()
   document.getElementById('allow-rom-btn').addEventListener('click', allowRomPort)
 
@@ -1195,6 +1284,7 @@ function setupSettings() {
   const { board, error } = configuredBoard()
 
   drawBoardInfo()
+  document.getElementById('server-settings').hidden = !usesServer(board)
   server.value = Edrys.getItem('server') || ''
   server.placeholder = classServer()
 
@@ -1223,8 +1313,8 @@ function drawServerCheck() {
 async function checkServer() {
   const info = document.getElementById('server-check')
   const { board } = configuredBoard()
-  // MicroPython boards need no compile server
-  if (!board || board.protocol === 'micropython') {
+  // MicroPython boards and the browser compiler need no compile server
+  if (!usesServer(board)) {
     serverCheck = null
     drawServerCheck()
     return

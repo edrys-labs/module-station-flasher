@@ -9,9 +9,19 @@ can type to the board.
 The station needs only a browser with Web Serial (Chrome, Edge or Firefox 151+) and a board on USB. It doesn't
 need Docker or the Arduino IDE. A Nano ESP32 needs Chrome or Edge.
 
-- **Arduino code** is compiled on a compile server (edrys-compile-server); the station flashes the result over
-  Web Serial.
+- **Arduino Uno, Nano and Mega code** is compiled in the station's browser, with the same compiler, core and
+  libraries as the Arduino IDE ([avr-gcc-wasm](https://github.com/edrys-labs/avr-gcc-wasm)); the station flashes
+  the result over Web Serial. No compile server needed.
+- **ESP32 code** is compiled on a compile server (edrys-compile-server), then flashed the same way.
 - **MicroPython code** is copied to the board and run there, with no compile server.
+
+## Usage
+
+Add the module to your class with this URL:
+
+```
+https://edrys-labs.github.io/module-station-flasher/
+```
 
 ## Supported boards
 
@@ -43,7 +53,7 @@ modules:
 ```
 
 For a MicroPython board, set the editor's `language` to `python` and `board`, for example, to
-`Calliope mini 1.x/2.x (MicroPython)`; `baud`, `server` and `token` are optional.
+`Calliope mini 1.x/2.x (MicroPython)`. `baud` is optional; `server` and `token` are only needed for ESP32 boards.
 
 Use one Station Flasher per station room: two entries would both take every upload.
 
@@ -56,7 +66,9 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 | `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano`, `Arduino Nano (old bootloader)`, `Arduino Mega 2560`, `ESP32 (classic devkit)`, `Arduino Nano ESP32`, `Calliope mini 1.x/2.x (MicroPython)`, `Calliope mini 3 (MicroPython)`, `Raspberry Pi Pico (MicroPython)` or `Other MicroPython board` |
 | `baud` | `9600` (AVR), `115200` (ESP32, MicroPython) | baud rate of the serial monitor, as in `Serial.begin()` in the students' code |
 | `runCommand` | `execute` | message subject that uploads code; the same as `runCommand` of the editor |
-| `server` | `http://localhost:8080` | address of the compile server |
+| `compiler` | `browser` | `browser`: Uno, Nano and Mega compile in the station's browser. `server`: they compile on the compile server too. ESP32 boards always use the compile server |
+| `compilerUrl` | `https://edrys-labs.github.io/avr-gcc-wasm/v1/compiler.js` | where the station loads the browser compiler from: a local build, or a copy on your own server (any server that sends CORS headers); relative URLs are relative to the module |
+| `server` | `http://localhost:8080` | address of the compile server (ESP32 boards, or `compiler: server`) |
 | `token` | none | only if the compile server requires a token |
 | `enable` | `{student: true, teacher: true}` | who may upload code and type to the board ("Allowed to control"); the station itself always may. The station checks the sender's role, which edrys-Lite signs, and tells a blocked user in their terminal |
 
@@ -69,7 +81,27 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 Firefox (151+) works too, except for the Nano ESP32. The first time, it asks you to install a small add-on that
 allows serial ports for the site. It forgets the port on every reload: click **Connect board** again after one.
 
-**Settings** shows whether the compile server can be reached and can override its address for that station only.
+With the browser compiler, the station downloads about 7 MB the first time (the compiler and the Arduino core)
+and says **Compiler ready**; a library is downloaded the first time a sketch uses it (most are a few KB, FastLED
+5 MB, U8g2 4 MB). The browser keeps them for the next visits. A Blink sketch compiles in under a second.
+
+For boards that use the compile server, **Settings** shows whether it can be reached and can override its
+address for that station only.
+
+### Browser compiler
+
+- A sketch (`.ino`), or a project with several files: more `.ino` files, `.h`, `.hpp`, `.cpp` and `.c` files.
+  The main file is `sketch.ino`, or else the first `.ino` file. Folders and `.S` files are not supported.
+- These libraries, in the versions the edrys compile server has: AccelStepper, Adafruit BME280, Adafruit BMP280,
+  Adafruit BusIO, Adafruit GFX, Adafruit ILI9341, Adafruit MPU6050, Adafruit NeoPixel, Adafruit SH110X,
+  Adafruit SSD1306, Adafruit STMPE610, Adafruit TouchScreen, Adafruit TSC2007, Adafruit Unified Sensor,
+  ArduinoJson, Bounce2, DallasTemperature, DHT sensor library, EEPROM, FastLED, Firmata, HID, HX711, IRremote,
+  Keypad, LiquidCrystal, LiquidCrystal I2C, LiquidCrystal_PCF8574, MFRC522, NewPing, OneWire, RTClib, SD, Servo,
+  SoftwareSerial, SPI, Stepper, TM1637, U8g2, Wire. Any other library fails with
+  "`X.h: No such file or directory`"; use `compiler: server` for it.
+- **Programs are about 16 % bigger** than in the IDE (up to 35 % with FastLED): the IDE uses link-time
+  optimisation, which can't run in the browser. A sketch that just fits into an Uno in the IDE may be too big
+  here; the station says so, and the board keeps its previous program.
 
 Only one program can use the board's port at a time: close the Arduino IDE's serial monitor and other tabs that
 use the board.
@@ -113,6 +145,7 @@ Limits:
 |---------|------------|
 | "the board did not answer" | The `board` setting probably doesn't match the board. For a Nano, try the other Nano entry. A classic ESP32 devkit without an auto-reset circuit needs its BOOT button held while the upload starts. |
 | "the board does not answer like MicroPython" | MicroPython isn't installed (a Calliope with a MakeCode program, for example), or a program on it ignores Ctrl-C: install MicroPython, or press the board's reset button and upload again. |
+| "The compiler could not be loaded" | The station could not download the browser compiler from `compilerUrl`. Check the network (and the URL, if you set one), then reload the station. |
 | "compile server not reachable" | Check the address in **Settings**, that the server runs, and that it allows the page the module is served from. |
 | "serial error: The device has been lost" right after connecting (Linux) | Another program (avrdude, the Arduino IDE, a Python script) left the port in a mode Chrome can't read. Replug the board, or run `stty -F /dev/ttyACM0 min 1`. |
 
@@ -124,13 +157,14 @@ Limits:
 | Listens to | `execute` (or `runCommand`) from any module in the room: the code as a string, or `JSON.stringify({file: {name: content}})` with several files, as module-editor sends them |
 | Messages | `station-flasher.output` (station → room: terminal text), `station-flasher.input` (room → station: keystrokes), `station-flasher.denied` (station → one user: not allowed by `enable`) |
 | State | `station-flasher.status`: `{phase, board, baud, user, position, percent, message, queue}`, written by the station |
-| Browsers | station: Chrome, Edge, Firefox 151+ (Web Serial; Nano ESP32: Chrome, Edge only); everyone else: any browser |
+| Browsers | station: Chrome, Edge, Firefox 151+ (Web Serial, Web Workers, WebAssembly; Nano ESP32: Chrome, Edge only); everyone else: any browser |
 
 The station flashes one upload at a time. Each student has at most one upload waiting; newer code replaces it
 and keeps its place.
 
 The module must be served as an HTML page (GitHub Pages or a local server), not inlined as a YAML or `fetch`
-module. Those run as `data:` pages, which the compile server refuses (`Origin: null`).
+module. Those run as `data:` pages, which the compile server refuses (`Origin: null`), and the browser compiler's
+worker must come from the module's own origin.
 
 ## Development
 
@@ -139,7 +173,8 @@ npx serve --cors .   # or any server that sends CORS headers
 ```
 
 Tests are in [edrys-module-tests](https://github.com/edrys-labs/edrys-module-tests)
-(`modules/module-station-flasher`); they fake the compile server, the boards and esptool-js.
+(`modules/module-station-flasher`); they fake the compile server, the boards and esptool-js, and run the browser compiler from a local
+avr-gcc-wasm build.
 
 How the protocols work, and what was measured on real boards, is described at the top of the files in `lib/`.
 
@@ -149,6 +184,8 @@ How the protocols work, and what was measured on real boards, is described at th
 © 2014 Jacob Rosenthal, MIT License. The changes are listed at the top of that file.
 `lib/stk500v2.js` (Mega 2560) follows Atmel's AVR068 and avrdude; its command parameters are those of
 [js-stk500](https://github.com/Pinoccio/js-stk500) (npm `stk500-v2`), © 2014 Pinoccio, MIT License.
+The browser compiler ([avr-gcc-wasm](https://github.com/edrys-labs/avr-gcc-wasm), GPL-3, loaded at run time,
+not included) is Arduino's avr-gcc, binutils, core and libraries built as WebAssembly.
 `xterm/` is [xterm.js](https://github.com/xtermjs/xterm.js), MIT License.
 [esptool-js](https://github.com/espressif/esptool-js) 0.7.1 (loaded from jsdelivr, not included) is © Espressif
 Systems, Apache License 2.0.
