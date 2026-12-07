@@ -85,7 +85,7 @@ With the browser compiler, the station downloads about 7 MB the first time (the 
 and says **Compiler ready**; a library is downloaded the first time a sketch uses it (most are a few KB, FastLED
 5 MB, U8g2 4 MB). The browser keeps them for the next visits. A Blink sketch compiles in under a second.
 
-For boards that use the compile server, **Settings** shows whether it can be reached and can override its
+For boards that use the compile server, **Settings** (hidden otherwise) shows whether it can be reached and can override its
 address for that station only.
 
 ### Browser compiler

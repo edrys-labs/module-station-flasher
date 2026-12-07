@@ -156,13 +156,10 @@
     <!-- station only -->
     <form id="settings" class="settings" hidden>
       <p id="board-info" class="muted"></p>
-      <!-- only when the board compiles on the compile server -->
-      <div id="server-settings">
-        <label for="server" data-i18n="server">Compile server</label>
-        <input id="server" type="url" autocomplete="off" spellcheck="false" />
-        <p class="muted" data-i18n="serverHint">For this station only; leave empty for the class setting.</p>
-        <p id="server-check" class="muted" aria-live="polite"></p>
-      </div>
+      <label for="server" data-i18n="server">Compile server</label>
+      <input id="server" type="url" autocomplete="off" spellcheck="false" />
+      <p class="muted" data-i18n="serverHint">For this station only; leave empty for the class setting.</p>
+      <p id="server-check" class="muted" aria-live="polite"></p>
     </form>
 
     <div id="terminal" class="edrys-terminal"></div>

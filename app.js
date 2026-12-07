@@ -1284,7 +1284,8 @@ function setupSettings() {
   const { board, error } = configuredBoard()
 
   drawBoardInfo()
-  document.getElementById('server-settings').hidden = !usesServer(board)
+  // the panel only holds the compile server's address; the pill already shows board and baud
+  button.hidden = !usesServer(board)
   server.value = Edrys.getItem('server') || ''
   server.placeholder = classServer()
 
