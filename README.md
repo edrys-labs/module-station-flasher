@@ -58,6 +58,7 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 | `runCommand` | `execute` | message subject that uploads code; the same as `runCommand` of the editor |
 | `server` | `http://localhost:8080` | address of the compile server |
 | `token` | none | only if the compile server requires a token |
+| `enable` | `{student: true, teacher: true}` | who may upload code and type to the board ("Allowed to control"); the station itself always may. The station checks the sender's role, which edrys-Lite signs, and tells a blocked user in their terminal |
 
 ## At the station
 
@@ -121,7 +122,7 @@ Limits:
 |---|---|
 | `show-in` | `station` |
 | Listens to | `execute` (or `runCommand`) from any module in the room: the code as a string, or `JSON.stringify({file: {name: content}})` with several files, as module-editor sends them |
-| Messages | `station-flasher.output` (station → room: terminal text), `station-flasher.input` (room → station: keystrokes) |
+| Messages | `station-flasher.output` (station → room: terminal text), `station-flasher.input` (room → station: keystrokes), `station-flasher.denied` (station → one user: not allowed by `enable`) |
 | State | `station-flasher.status`: `{phase, board, baud, user, position, percent, message, queue}`, written by the station |
 | Browsers | station: Chrome, Edge, Firefox 151+ (Web Serial; Nano ESP32: Chrome, Edge only); everyone else: any browser |
 

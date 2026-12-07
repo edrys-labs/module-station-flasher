@@ -35,6 +35,7 @@ const TEXTS = {
     connectHint: 'Connect the board with USB and click "{button}".',
     romOnce: '[once: click "{button}" and choose the board in the list, so uploads can reach its bootloader]',
     noPort: '[no port chosen: {error}]',
+    notAllowed: "you may not upload code or type to this board; your teacher can allow it in the module's station settings",
   },
   de: {
     loading: 'Wird geladen…',
@@ -68,6 +69,7 @@ const TEXTS = {
     connectHint: 'Verbinde das Board per USB und klicke auf „{button}“.',
     romOnce: '[einmalig: klicke auf „{button}“ und wähle das Board in der Liste, damit Uploads seinen Bootloader erreichen]',
     noPort: '[kein Port gewählt: {error}]',
+    notAllowed: "du darfst keinen Code auf dieses Board hochladen oder an es tippen; deine Lehrkraft kann das in den Stationseinstellungen des Moduls erlauben",
   },
   uk: {
     loading: 'Завантаження…',
@@ -101,6 +103,7 @@ const TEXTS = {
     connectHint: 'Підключіть плату через USB і натисніть «{button}».',
     romOnce: '[один раз: натисніть «{button}» і виберіть плату в списку, щоб прошивка могла дістатися її завантажувача]',
     noPort: '[порт не вибрано: {error}]',
+    notAllowed: "вам не дозволено завантажувати код на цю плату чи вводити на неї текст; викладач може дозволити це в налаштуваннях станції модуля",
   },
   ar: {
     loading: 'جارٍ التحميل…',
@@ -134,6 +137,7 @@ const TEXTS = {
     connectHint: 'وصّل اللوحة عبر USB وانقر على «{button}».',
     romOnce: '[مرة واحدة: انقر على «{button}» واختر اللوحة من القائمة، حتى تصل عمليات الرفع إلى محمّل الإقلاع]',
     noPort: '[لم يتم اختيار منفذ: {error}]',
+    notAllowed: "غير مسموح لك برفع الشيفرة إلى هذه اللوحة أو الكتابة إليها؛ يمكن لمعلمك السماح بذلك في إعدادات المحطة للوحدة",
   },
   es: {
     loading: 'Cargando…',
@@ -167,6 +171,7 @@ const TEXTS = {
     connectHint: 'Conecta la placa por USB y haz clic en «{button}».',
     romOnce: '[una vez: haz clic en «{button}» y elige la placa en la lista, para que las subidas lleguen a su bootloader]',
     noPort: '[no se eligió ningún puerto: {error}]',
+    notAllowed: "no puedes subir código ni escribir a esta placa; tu docente puede permitirlo en los ajustes de estación del módulo",
   },
 }
 

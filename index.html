@@ -75,6 +75,19 @@
               'ar': 'فقط إذا كان خادم الترجمة يتطلب رمزًا مميزًا. يمكن لكل مشارك في الصف قراءته.',
               'es': 'Solo si el servidor de compilación requiere un token. Cualquier participante de la clase puede leerlo.'
             }
+          },
+          'enable': {
+            'type': 'checkboxes',
+            'options': ['student', 'teacher'],
+            'default': { 'student': true, 'teacher': true },
+            'label': { 'en': 'Allowed to control', 'de': 'Steuern erlaubt', 'uk': 'Дозволено керувати', 'ar': 'مسموح بالتحكم', 'es': 'Pueden controlar' },
+            'hint': {
+              'en': 'Who may upload code and type to the board (the station itself always may)',
+              'de': 'Wer Code hochladen und an das Board tippen darf (die Station selbst darf das immer)',
+              'uk': 'Хто може завантажувати код і вводити текст на плату (сама станція може завжди)',
+              'ar': 'من يُسمح له برفع الشيفرة والكتابة إلى اللوحة (المحطة نفسها مسموح لها دائمًا)',
+              'es': 'Quién puede subir código y escribir a la placa (la estación siempre puede)'
+            }
           }
         }
       }"

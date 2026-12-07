@@ -15,6 +15,7 @@ import { t, translatePage } from './i18n.js'
 // Messages of this module (same URL, so no promiscuous listener needed)
 const OUTPUT = 'station-flasher.output' // station -> room: text for the terminal
 const INPUT = 'station-flasher.input' // room -> station: keystrokes for the board
+const DENIED = 'station-flasher.denied' // station -> one peer: it may not control the board
 // Room state: what the station is doing, so late joiners see it
 const STATUS = 'station-flasher.status'
 
@@ -264,6 +265,29 @@ function setting(name) {
     if (value !== '' && value !== null && value !== undefined) return value
   }
   return undefined
+}
+
+// The sender's role as edrys-Lite verified it from the class, never from the message
+function senderRole(from) {
+  return Edrys.liveClass?.users?.[from]?.role
+}
+
+// Station: may `from` upload and type? The station's own modules always may;
+// students and teachers unless unticked (unset = both, as before the setting)
+function mayControl(from) {
+  const role = senderRole(from)
+  if (role === 'station') return true
+  return (role === 'student' || role === 'teacher') && pick(setting('enable'))[role] !== false
+}
+
+// Station: tell a blocked sender, at most every 5 s, not on every keystroke;
+// the sender shows the text in its own language
+const deniedAt = new Map()
+function deny(from, subject) {
+  console.warn(`station-flasher: ignored ${subject} from a ${senderRole(from) || 'unknown peer'}; see Allowed to control in the station settings`)
+  if (Date.now() - (deniedAt.get(from) || 0) < 5000) return
+  deniedAt.set(from, Date.now())
+  Edrys.sendMessage(DENIED, '', from)
 }
 
 function configuredBoard() {
@@ -1233,7 +1257,12 @@ Edrys.onReady(() => {
     // only the station speaks for the board (`from` is signed)
     if (subject === OUTPUT) {
       if (Edrys.liveClass.users[from]?.role === 'station') term.write(String(body))
+    } else if (subject === DENIED) {
+      if (senderRole(from) === 'station') term.write(`\r\n${DIM}[${t('notAllowed')}]${RESET}\r\n`)
     } else if (Edrys.role !== 'station') return
+    // the listener also hears other modules: check only what controls the board
+    else if (subject !== INPUT && subject !== runCommand()) return
+    else if (!mayControl(from)) deny(from, subject)
     else if (subject === INPUT) serialWrite(String(body), from)
     else if (subject === runCommand() && body !== undefined && body !== null) enqueue(from, body)
   }, true)
