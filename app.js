@@ -2,6 +2,7 @@ import { FitAddon } from './xterm/xterm-addon-fit.js'
 import { Stk500, SignatureError, VerifyError, toHex } from './lib/stk500.js'
 import { Stk500v2 } from './lib/stk500v2.js'
 import { Avr109 } from './lib/avr109.js'
+import { Updi, ATMEGA4809, hidTransfer } from './lib/updi.js'
 import { parseIntelHex } from './lib/intel-hex.js'
 import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
 import { loadEsptool, isUsb, touch1200, waitForPort, flashImages, leaveBootloader, ChipMismatchError } from './lib/esp32.js'
@@ -34,7 +35,8 @@ const DEFAULT_SERVER = 'http://localhost:8080'
 
 const ATMEGA328P = [0x1e, 0x95, 0x0f]
 // protocol: stk500v1 (optiboot, ATmegaBOOT), stk500v2 (the Mega's stk500boot),
-// avr109 (Caterina on ATmega32U4 boards),
+// avr109 (Caterina on ATmega32U4 boards), updi (no bootloader: the board's
+// debugger over WebHID, lib/updi.js),
 // esptool (ESP32, lib/esp32.js; `chip` as the compile server names it) or
 // micropython (no compile server: .py files over the raw REPL, lib/micropython.js;
 // `chunkSize` bytes of a file per command). `compiler`: the board in the browser
@@ -107,6 +109,23 @@ const BOARDS = {
     // neither USB device has a serial number, so Chrome forgets a port's
     // permission when the board switches: only a policy keeps it (POLICY_HINT)
     noUsbSerial: true,
+  },
+  // The serial monitor is the mEDBG debugger's serial port; uploads go
+  // through the same debugger's HID interface (same USB id) to the chip's
+  // UPDI pin, with the fuses the Arduino IDE writes (avrdude -e, then fuse2,
+  // fuse5, fuse8)
+  unowifi: {
+    name: 'Arduino UNO WiFi Rev2',
+    fqbn: 'arduino:megaavr:uno2018',
+    compiler: 'unowifi',
+    protocol: 'updi',
+    chip: ATMEGA4809,
+    fuses: { 0x1282: 0x01, 0x1285: 0xc9, 0x1288: 0x02 },
+    // the IDE writes Arduino's bootloader below the sketch (BOOTEND 0x02: 512 bytes); this keeps the board's
+    keep: 0x200,
+    // the program counts from address 0, the sketch from 0x200 (48640 bytes)
+    maxSize: 0xc000,
+    usb: { vendor: 0x03eb, product: 0x2145 },
   },
   // USB-serial chip (CH340, CP2102): esptool-js resets it into the
   // bootloader with DTR/RTS, on the same port
@@ -191,6 +210,10 @@ const BOARD_NAMES = {
   'circuit playground': 'circuitplay',
   circuitplay: 'circuitplay',
   'adafruit:avr:circuitplay32u4cat': 'circuitplay',
+  'arduino uno wifi rev2': 'unowifi',
+  'uno wifi rev2': 'unowifi',
+  unowifi: 'unowifi',
+  'arduino:megaavr:uno2018': 'unowifi',
   'esp32 (classic devkit)': 'esp32',
   esp32: 'esp32',
   'esp32 devkit': 'esp32',
@@ -219,6 +242,7 @@ const CHIPS = {
   '1e9406': 'ATmega168 (old Nano)',
   '1e9801': 'ATmega2560 (Mega)',
   '1e9587': 'ATmega32U4 (Leonardo, Micro)',
+  '1e9651': 'ATmega4809 (Uno WiFi Rev2, Nano Every)',
 }
 
 const POLL_MS = 1000
@@ -464,6 +488,7 @@ const SUPPORTED_USB = {
   '2341:0042': 'mega',
   '2a03:0042': 'mega',
   '239a:8011': 'circuitplay',
+  '03eb:2145': 'unowifi',
 }
 
 // The connected port's USB id as "vvvv:pppp" and its vendor id
@@ -635,9 +660,12 @@ function setButtons() {
 
 // A Nano ESP32 is flashed through its ROM bootloader, another USB device:
 // Chrome needs one click at the station before the module may open it.
+// The UNO WiFi Rev2 is flashed through its debugger's HID interface: the same.
 function needsRomPermission() {
   const { board } = configuredBoard()
-  return !!port && !!board?.nativeUsb && !board.noUsbSerial && !Edrys.getItem('romPortAllowed') && !isUsb(port, board.bootUsb)
+  if (!port || Edrys.getItem('romPortAllowed')) return false
+  if (board?.protocol === 'updi') return true
+  return !!board?.nativeUsb && !board.noUsbSerial && !isUsb(port, board.bootUsb)
 }
 
 async function serialWrite(text, from) {
@@ -847,6 +875,7 @@ async function compileOnServer(board, { files, main }, onPosition) {
 }
 
 async function flash(board, program, onProgress) {
+  if (board.protocol === 'updi') return flashUpdi(board, program, onProgress)
   flashing = true
   // `port` becomes null if the board is unplugged meanwhile
   const p = port
@@ -881,6 +910,30 @@ async function flash(board, program, onProgress) {
   }
 }
 
+// The chip stops while it is programmed; the serial monitor stays open (another interface)
+async function flashUpdi(board, program, onProgress) {
+  flashing = true
+  try {
+    const { vendor, product } = board.usb
+    const device = (await navigator.hid?.getDevices())?.find((d) => d.vendorId === vendor && d.productId === product)
+    if (!device) {
+      Edrys.setItem('romPortAllowed', '')
+      setButtons()
+      throw new StationError(
+        'this browser may not open the board\'s debugger: click "Allow bootloader port" at the station once (in edrys, the module\'s frame needs allow="hid"), then upload again.'
+      )
+    }
+    if (!device.opened) await device.open()
+    try {
+      await new Updi(hidTransfer(device)).bootload(program, board.chip, { fuses: board.fuses, keep: board.keep }, onProgress)
+    } finally {
+      await device.close().catch(() => {})
+    }
+  } finally {
+    flashing = false
+  }
+}
+
 function explainFlashError(error, board) {
   if (error instanceof StationError) return error.message
   if (!port) return 'the board was unplugged'
@@ -894,6 +947,7 @@ function explainFlashError(error, board) {
     if (looksLike && looksLike !== board) {
       return `the board did not answer (${error.message}). It looks like ${a(looksLike.name)}: set board in the station settings.`
     }
+    if (board.protocol === 'updi') return `the board's debugger did not answer (${error.message}). Plug the board in again and upload again.`
     if (board.protocol !== 'stk500v1') return `the board did not answer (${error.message}). Press its reset button twice and upload again.`
     const other = board.uploadBaud === 57600 ? 'Arduino Nano' : 'Arduino Nano (old bootloader)'
     return (
@@ -1221,6 +1275,7 @@ async function leaveCaterina(rom, board) {
 // bootloader: reboot into it, let the station pick it, start the sketch again.
 async function allowRomPort() {
   const { board } = configuredBoard()
+  if (port && !busy && board?.protocol === 'updi') return allowDebugger(board)
   if (!port || busy || !board?.nativeUsb) return
   busy = true
   flashing = true
@@ -1253,6 +1308,22 @@ async function allowRomPort() {
     publish(boardStatus())
     pump()
   }
+}
+
+// Chrome's chooser for the debugger's HID interface (needs this click)
+async function allowDebugger(board) {
+  const { vendor, product } = board.usb
+  let devices = []
+  try {
+    devices = await navigator.hid.requestDevice({ filters: [{ vendorId: vendor, productId: product }] })
+  } catch (error) {
+    say(`\n${RED}[this browser may not use the debugger: ${error.message}]${RESET}\n`)
+    return
+  }
+  if (!devices.length) return say(`\n${RED}[no debugger chosen]${RESET}\n`)
+  Edrys.setItem('romPortAllowed', '1')
+  setButtons()
+  say(`\n${DIM}[debugger allowed: uploads to the ${board.name} work from now on]${RESET}\n`)
 }
 
 // One flash at a time; a user's newer code replaces their waiting one and
