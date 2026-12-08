@@ -7,7 +7,9 @@ can type to the board.
 ![A student's view: a compile error, then an upload to the Uno and the program's output](screenshot.png)
 
 The station needs only a browser with Web Serial (Chrome, Edge or Firefox 151+) and a board on USB. It doesn't
-need Docker or the Arduino IDE. A Nano ESP32 needs Chrome or Edge.
+need Docker or the Arduino IDE. A Nano ESP32 needs Chrome or Edge. On an Android phone (Chrome, board on a USB-OTG
+adapter) the station reaches boards with their own USB chip, such as a genuine Uno, Mega or Leonardo, through WebUSB;
+clones with a CH340 or CP2102 chip don't work there. iPhones have neither Web Serial nor WebUSB.
 
 - **Arduino Uno, Nano and Mega code** is compiled in the station's browser, with the same compiler, core and
   libraries as the Arduino IDE ([avr-gcc-wasm](https://github.com/edrys-labs/avr-gcc-wasm)); the station flashes

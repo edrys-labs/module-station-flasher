@@ -6,6 +6,7 @@ import { SerialTransport, resetIntoBootloader } from './lib/serial-transport.js'
 import { loadEsptool, isUsb, touch1200, waitForPort, flashImages, leaveBootloader, ChipMismatchError } from './lib/esp32.js'
 import { RawRepl, PythonError, NoReplError, SlowBootError } from './lib/micropython.js'
 // timers that keep their pace while the station tab is in the background
+import { serial } from './lib/serial.js'
 import { after, sleep } from './lib/timers.js'
 import { t, translatePage } from './i18n.js'
 
@@ -541,7 +542,8 @@ const watched = new WeakSet()
 function watchDisconnect(selected) {
   if (watched.has(selected)) return
   watched.add(selected)
-  selected.addEventListener('disconnect', () => {
+  // shortcut: ports from the WebUSB polyfill send no disconnect event; a pulled board shows on the next upload
+  selected.addEventListener?.('disconnect', () => {
     if (port !== selected || switchingUsb) return
     port = transport = null
     setButtons()
@@ -1103,7 +1105,7 @@ async function flashEsp32(board, artifact, onProgress) {
       target = await waitForPort(ESP32_ROM_USB, ROM_WAIT_MS)
       if (!target) {
         // still its sketch's USB device: it ignored the 1200-baud signal
-        if ((await navigator.serial.getPorts()).some((x) => isUsb(x, NANO_ESP32_USB))) {
+        if ((await serial.getPorts()).some((x) => isUsb(x, NANO_ESP32_USB))) {
           throw new StationError(
             'the board did not switch to its bootloader. If it runs MicroPython (e.g. an Alvik), double-tap its reset button, then upload again.'
           )
@@ -1181,7 +1183,7 @@ async function allowRomPort() {
   try {
     await touch1200(p)
     // the chooser lists the bootloader as soon as the board has switched
-    rom = await navigator.serial.requestPort({
+    rom = await serial.requestPort({
       filters: [{ usbVendorId: ESP32_ROM_USB.vendor, usbProductId: ESP32_ROM_USB.product }],
     })
     Edrys.setItem('romPortAllowed', '1')
@@ -1235,7 +1237,7 @@ async function startStation() {
   document.getElementById('station-controls').hidden = false
   setupSettings()
 
-  if (!('serial' in navigator)) {
+  if (!serial) {
     say(`${RED}[this station's browser has no Web Serial: open the station in Chrome, Edge or Firefox]${RESET}\n`)
     document.getElementById('connect-btn').disabled = true
     return
@@ -1254,7 +1256,7 @@ async function startStation() {
 
   document.getElementById('connect-btn').addEventListener('click', async () => {
     try {
-      await connectPort(await navigator.serial.requestPort())
+      await connectPort(await serial.requestPort())
     } catch (error) {
       term.writeln(`\r\n${t('noPort', { error: error.message })}`)
     }
@@ -1262,10 +1264,10 @@ async function startStation() {
   document.getElementById('disconnect-btn').addEventListener('click', disconnectPort)
 
   // a port granted once is reopened without a click, after a reload or replug
-  navigator.serial.addEventListener?.('connect', (event) => {
+  serial.addEventListener?.('connect', (event) => {
     if (!port && !switchingUsb) connectPort(event.target)
   })
-  const ports = await navigator.serial.getPorts()
+  const ports = await serial.getPorts()
   // the board's sketch rather than its bootloader, if both were granted
   const granted = ports.find((p) => !isUsb(p, ESP32_ROM_USB)) || ports[0]
   if (granted) await connectPort(granted)
