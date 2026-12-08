@@ -81,7 +81,7 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 Firefox (151+) works too, except for the Nano ESP32. The first time, it asks you to install a small add-on that
 allows serial ports for the site. It forgets the port on every reload: click **Connect board** again after one.
 
-With the browser compiler, the station downloads about 7 MB the first time (the compiler and the Arduino core)
+With the browser compiler, the station downloads about 6 MB the first time (the compiler and the Arduino core)
 and says **Compiler ready**; a library is downloaded the first time a sketch uses it (most are a few KB, FastLED
 5 MB, U8g2 4 MB). The browser keeps them for the next visits. A Blink sketch compiles in under a second.
 
