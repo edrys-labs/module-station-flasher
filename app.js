@@ -912,12 +912,15 @@ async function flash(board, program, onProgress) {
   }
 }
 
+const NO_HID = 'uploads to this board need WebHID, which this browser lacks (e.g. Chrome on Android): use Chrome or Edge on a desktop'
+
 // The chip stops while it is programmed; the serial monitor stays open (another interface)
 async function flashUpdi(board, program, onProgress) {
+  if (!navigator.hid) throw new StationError(NO_HID)
   flashing = true
   try {
     const { vendor, product } = board.usb
-    const device = (await navigator.hid?.getDevices())?.find((d) => d.vendorId === vendor && d.productId === product)
+    const device = (await navigator.hid.getDevices())?.find((d) => d.vendorId === vendor && d.productId === product)
     if (!device) {
       Edrys.setItem('romPortAllowed', '')
       setButtons()
@@ -1314,6 +1317,7 @@ async function allowRomPort() {
 
 // Chrome's chooser for the debugger's HID interface (needs this click)
 async function allowDebugger(board) {
+  if (!navigator.hid) return say(`\n${RED}[${NO_HID}]${RESET}\n`)
   const { vendor, product } = board.usb
   let devices = []
   try {
