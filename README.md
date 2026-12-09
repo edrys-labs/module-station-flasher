@@ -11,7 +11,7 @@ need Docker or the Arduino IDE. A Nano ESP32 needs Chrome or Edge. On an Android
 adapter) the station reaches boards with their own USB chip, such as a genuine Uno, Mega or Leonardo, through WebUSB;
 clones with a CH340 or CP2102 chip don't work there. iPhones have neither Web Serial nor WebUSB.
 
-- **Arduino Uno, Nano and Mega code** is compiled in the station's browser, with the same compiler, core and
+- **Arduino Uno, Nano, Mega, UNO WiFi Rev2 and Adafruit Circuit Playground Classic code** is compiled in the station's browser, with the same compiler, core and
   libraries as the Arduino IDE ([avr-gcc-wasm](https://github.com/edrys-labs/avr-gcc-wasm)); the station flashes
   the result over Web Serial. No compile server needed.
 - **ESP32 code** is compiled on a compile server (edrys-compile-server), then flashed the same way.
@@ -29,7 +29,7 @@ https://edrys-labs.github.io/module-station-flasher/
 
 | Language | Boards |
 |----------|--------|
-| Arduino | Uno, Nano, Nano with the old bootloader (most clones), Mega 2560, classic ESP32 devkits (CH340 or CP2102 USB chip), Nano ESP32 (also on the Arduino Alvik) |
+| Arduino | Uno, Nano, Nano with the old bootloader (most clones), Mega 2560, Adafruit Circuit Playground Classic, UNO WiFi Rev2, classic ESP32 devkits (CH340 or CP2102 USB chip), Nano ESP32 (also on the Arduino Alvik) |
 | MicroPython | Calliope mini 1.x/2.x, Calliope mini 3 (not tested on a real board yet), Raspberry Pi Pico, other boards running MicroPython (an ESP32, for example) |
 
 Boards the module recognises but can't flash (Leonardo, Micro, Nano Every, Uno R4, RP2040 boards without
@@ -65,10 +65,10 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano`, `Arduino Nano (old bootloader)`, `Arduino Mega 2560`, `ESP32 (classic devkit)`, `Arduino Nano ESP32`, `Calliope mini 1.x/2.x (MicroPython)`, `Calliope mini 3 (MicroPython)`, `Raspberry Pi Pico (MicroPython)` or `Other MicroPython board` |
+| `board` | `Arduino Uno` | `Arduino Uno`, `Arduino Nano`, `Arduino Nano (old bootloader)`, `Arduino Mega 2560`, `Adafruit Circuit Playground Classic`, `Arduino UNO WiFi Rev2`, `ESP32 (classic devkit)`, `Arduino Nano ESP32`, `Calliope mini 1.x/2.x (MicroPython)`, `Calliope mini 3 (MicroPython)`, `Raspberry Pi Pico (MicroPython)` or `Other MicroPython board` |
 | `baud` | `9600` (AVR), `115200` (ESP32, MicroPython) | baud rate of the serial monitor, as in `Serial.begin()` in the students' code |
 | `runCommand` | `execute` | message subject that uploads code; the same as `runCommand` of the editor |
-| `compiler` | `browser` | `browser`: Uno, Nano and Mega compile in the station's browser. `server`: they compile on the compile server too. ESP32 boards always use the compile server |
+| `compiler` | `browser` | `browser`: Uno, Nano, Mega, UNO WiFi Rev2 and Circuit Playground compile in the station's browser. `server`: they compile on the compile server too. ESP32 boards always use the compile server |
 | `compilerUrl` | `https://edrys-labs.github.io/avr-gcc-wasm/v1/compiler.js` | where the station loads the browser compiler from: a local build, or a copy on your own server (any server that sends CORS headers); relative URLs are relative to the module |
 | `server` | `http://localhost:8080` | address of the compile server (ESP32 boards, or `compiler: server`) |
 | `token` | none | only if the compile server requires a token |
@@ -83,7 +83,7 @@ All fields are in `stationConfig` (the teacher sets them for every station of th
 Firefox (151+) works too, except for the Nano ESP32. The first time, it asks you to install a small add-on that
 allows serial ports for the site. It forgets the port on every reload: click **Connect board** again after one.
 
-With the browser compiler, the station downloads about 7 MB the first time (the compiler and the Arduino core)
+With the browser compiler, the station downloads about 6 MB the first time (the compiler and the Arduino core)
 and says **Compiler ready**; a library is downloaded the first time a sketch uses it (most are a few KB, FastLED
 5 MB, U8g2 4 MB). The browser keeps them for the next visits. A Blink sketch compiles in under a second.
 
@@ -107,6 +107,45 @@ address for that station only.
 
 Only one program can use the board's port at a time: close the Arduino IDE's serial monitor and other tabs that
 use the board.
+
+### Adafruit Circuit Playground Classic
+
+Uploads go through the board's bootloader, which is another USB device. Neither of the two USB devices has a
+serial number, so Chrome forgets the permission for the board's port whenever it switches between them. The
+station's Chrome needs a policy that allows both for the address of the edrys page (the one in the address bar,
+not the module's), e.g. on Linux in
+`/etc/opt/chrome/policies/managed/edrys-serial.json` (Chromium: `/etc/chromium/policies/managed/`); it applies
+after a restart or at `chrome://policy`, **Reload policies**:
+
+```json
+{
+  "SerialAllowUsbDevicesForUrls": [
+    {
+      "devices": [
+        { "vendor_id": 9114, "product_id": 32785 },
+        { "vendor_id": 9114, "product_id": 17 }
+      ],
+      "urls": ["https://edrys-labs.github.io"]
+    }
+  ]
+}
+```
+
+(9114 = 0x239a Adafruit, 32785 = 0x8011 the program, 17 = 0x0011 the bootloader.) If an upload finds no
+bootloader, press the board's reset button twice and upload again.
+
+### Arduino UNO WiFi Rev2
+
+Needs Chrome or Edge (WebHID). The board has no bootloader: uploads go through its on-board debugger (mEDBG),
+whose serial port is the one to connect, and whose HID interface writes the ATmega4809 directly. Click **Allow
+bootloader port** once and pick the board in the list that opens; the policy `WebHidAllowDevicesForUrls` (same
+place and form as above, with vendor 1003 = 0x03eb and product 8517 = 0x2145) does the same without the click.
+In edrys the module's frame must allow WebHID (`allow="hid"`). On Linux the debugger's HID device needs a udev
+rule for the logged-in user, e.g. `/etc/udev/rules.d/70-atmel-medbg.rules`:
+
+```
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="2145", TAG+="uaccess"
+```
 
 ### Arduino Nano ESP32
 
